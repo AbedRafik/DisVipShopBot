@@ -672,12 +672,26 @@ class MemberRoleUserSelect(UserSelect):
 
     async def callback(self, interaction: discord.Interaction) -> None:
         selected = self.values[0]
-        if not isinstance(selected, discord.Member) or selected.bot:
+        if not isinstance(selected, discord.User) or selected.bot or interaction.guild is None:
             await interaction.response.send_message(
                 "Choose a human member of this server.", ephemeral=True
             )
             return
-        self.panel.member_id = selected.id
+        member = interaction.guild.get_member(selected.id)
+        if member is None:
+            try:
+                member = await interaction.guild.fetch_member(selected.id)
+            except discord.NotFound:
+                await interaction.response.send_message(
+                    "That user is no longer a member of this server.", ephemeral=True
+                )
+                return
+            except discord.HTTPException:
+                await interaction.response.send_message(
+                    "Discord could not load that member. Please try again.", ephemeral=True
+                )
+                return
+        self.panel.member_id = member.id
         await interaction.response.edit_message(
             embed=build_member_role_embed(
                 interaction.guild, self.panel.config,
@@ -1125,6 +1139,12 @@ class RemoveProductButton(Button):
         self.panel = panel
 
     async def callback(self, interaction: discord.Interaction) -> None:
+        if not self.panel.config.vip_roles:
+            await interaction.response.send_message(
+                "There are no products left in the shop catalogue.",
+                ephemeral=True,
+            )
+            return
         view = ProductRemovalPickerView(
             self.panel.owner_id, self.panel.config, self.panel.store
         )
@@ -1253,7 +1273,7 @@ def register_admin_command(
     config: ShopConfig,
     store: ShopConfigStore,
 ) -> None:
-    @tree.command(name="vipadmin", description="Configure the VIP shop (server managers only)")
+    @tree.command(name="vipadmin", description="Manage VIP products and member roles (server managers only)")
     @app_commands.guild_only()
     @app_commands.default_permissions(manage_guild=True)
     async def vip_admin(interaction: discord.Interaction) -> None:
