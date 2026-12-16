@@ -409,8 +409,15 @@ class ProductRoleSelect(RoleSelect):
         if interaction.guild is None:
             return
         new_role = self.values[0]
-        if new_role.is_default() or new_role.managed:
-            await interaction.response.send_message("@everyone cannot be a VIP product role.", ephemeral=True)
+        if (
+            new_role.is_default()
+            or new_role.managed
+            or new_role.id == self.editor.config.seller_role_id
+        ):
+            await interaction.response.send_message(
+                "Choose a normal Discord role that is not @everyone, a managed role, or the Seller role.",
+                ephemeral=True,
+            )
             return
         for other_name, (_, other_role_id) in self.editor.config.vip_roles.items():
             if other_name != self.editor.product_name and other_role_id == new_role.id:
@@ -526,6 +533,19 @@ class ProductPriceModal(Modal, title="Edit VIP product price"):
     async def on_submit(self, interaction: discord.Interaction) -> None:
         if interaction.user.id != self.owner_id:
             await interaction.response.send_message("This form belongs to another manager.", ephemeral=True)
+            return
+        if (
+            interaction.guild is None
+            or not isinstance(interaction.user, discord.Member)
+            or not (
+                interaction.user.guild_permissions.manage_guild
+                or interaction.user.guild_permissions.administrator
+            )
+        ):
+            await interaction.response.send_message(
+                "You need the Manage Server permission to change shop prices.",
+                ephemeral=True,
+            )
             return
         raw_price = str(self.price_input.value).strip().replace(",", ".")
         try:
