@@ -1,7 +1,7 @@
 [project]
 name = "vip-shop-bot"
 version = "1.0.0"
-description = "بوت ديسكورد لشراء الرتب المدفوعة بإدارة ذكية."
+description = "A Discord bot for purchasing paid VIP roles with automated administration."
 authors = ["rk11dz rafik88pro@gmail.com"]
 requires-python = ">=3.11"
 dependencies = [
