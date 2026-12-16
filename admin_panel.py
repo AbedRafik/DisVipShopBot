@@ -907,6 +907,346 @@ class ConfirmMemberVipRoleRemovalView(ManagedView):
         await interaction.response.edit_message(content="Role removal cancelled.", view=None)
 
 
+
+def pending_product_count(guild: discord.Guild, config: ShopConfig, product_name: str) -> int:
+    if config.paid_category_id is None:
+        return 0
+    category = guild.get_channel(config.paid_category_id)
+    if not isinstance(category, discord.CategoryChannel):
+        return 0
+    return sum(
+        1 for channel in category.text_channels
+        if (metadata := parse_ticket_metadata(channel.topic)) is not None
+        and metadata["status"] == "pending"
+        and metadata["role_name"] == product_name
+    )
+
+
+class AddProductButton(Button):
+    def __init__(self, panel: ProductPickerView) -> None:
+        super().__init__(
+            label="Add product",
+            style=discord.ButtonStyle.primary,
+            custom_id="disvip:admin:add-product",
+            row=1,
+        )
+        self.panel = panel
+
+    async def callback(self, interaction: discord.Interaction) -> None:
+        if len(self.panel.config.vip_roles) >= 25:
+            await interaction.response.send_message(
+                "Discord shop menus support up to 25 VIP products. Remove one before adding another.",
+                ephemeral=True,
+            )
+            return
+        view = AddProductRolePickerView(
+            self.panel.owner_id, self.panel.config, self.panel.store
+        )
+        await interaction.response.send_message(
+            "First choose the Discord role this new VIP product will grant.",
+            view=view,
+            ephemeral=True,
+        )
+
+
+class AddProductRolePickerView(ManagedView):
+    def __init__(self, owner_id: int, config: ShopConfig, store: ShopConfigStore) -> None:
+        super().__init__(owner_id)
+        self.config = config
+        self.store = store
+        self.add_item(AddProductRoleSelect(self))
+
+
+class AddProductRoleSelect(RoleSelect):
+    def __init__(self, panel: AddProductRolePickerView) -> None:
+        self.panel = panel
+        super().__init__(
+            placeholder="Choose a role for the new VIP product",
+            min_values=1,
+            max_values=1,
+            row=0,
+        )
+
+    async def callback(self, interaction: discord.Interaction) -> None:
+        role = self.values[0]
+        if (
+            role.is_default()
+            or role.managed
+            or role.id == self.panel.config.seller_role_id
+            or role.id in {role_id for _, role_id in self.panel.config.vip_roles.values()}
+        ):
+            await interaction.response.send_message(
+                "Choose a normal, unused server role that is not the Seller role.",
+                ephemeral=True,
+            )
+            return
+        if not role.is_assignable():
+            await interaction.response.send_message(
+                "The bot cannot grant this role. Move its highest role above it first.",
+                ephemeral=True,
+            )
+            return
+        await interaction.response.send_modal(
+            CreateProductModal(
+                self.panel.owner_id, self.panel.config,
+                self.panel.store, role.id,
+            )
+        )
+
+
+class CreateProductModal(Modal, title="Add VIP product"):
+    def __init__(
+        self, owner_id: int, config: ShopConfig, store: ShopConfigStore, role_id: int
+    ) -> None:
+        super().__init__(timeout=300)
+        self.owner_id = owner_id
+        self.config = config
+        self.store = store
+        self.role_id = role_id
+        self.name_input = TextInput(
+            label="Product name",
+            placeholder="For example: Diamond VIP",
+            min_length=2,
+            max_length=80,
+            required=True,
+        )
+        self.price_input = TextInput(
+            label="Price in M credits",
+            placeholder="For example: 5.5",
+            min_length=1,
+            max_length=16,
+            required=True,
+        )
+        self.add_item(self.name_input)
+        self.add_item(self.price_input)
+
+    async def on_submit(self, interaction: discord.Interaction) -> None:
+        if interaction.user.id != self.owner_id:
+            await interaction.response.send_message(
+                "This form belongs to another manager.", ephemeral=True
+            )
+            return
+        if (
+            interaction.guild is None
+            or not isinstance(interaction.user, discord.Member)
+            or not (
+                interaction.user.guild_permissions.manage_guild
+                or interaction.user.guild_permissions.administrator
+            )
+        ):
+            await interaction.response.send_message(
+                "You need the Manage Server permission to add a VIP product.",
+                ephemeral=True,
+            )
+            return
+
+        name = discord.utils.escape_mentions(str(self.name_input.value).strip())
+        if len(self.config.vip_roles) >= 25:
+            await interaction.response.send_message(
+                "The shop already has 25 products.", ephemeral=True
+            )
+            return
+        if len(name) < 2:
+            await interaction.response.send_message(
+                "Enter a product name with at least two characters.", ephemeral=True
+            )
+            return
+        if any(
+            product_label(existing).casefold() == name.casefold()
+            for existing in self.config.vip_roles
+        ):
+            await interaction.response.send_message(
+                "A VIP product already uses that name.", ephemeral=True
+            )
+            return
+        if self.role_id == self.config.seller_role_id or self.role_id in {
+            role_id for _, role_id in self.config.vip_roles.values()
+        }:
+            await interaction.response.send_message(
+                "That role is already used by the Seller team or another product.",
+                ephemeral=True,
+            )
+            return
+        role = interaction.guild.get_role(self.role_id)
+        if role is None or role.is_default() or role.managed or not role.is_assignable():
+            await interaction.response.send_message(
+                "The selected role is no longer available or cannot be granted.",
+                ephemeral=True,
+            )
+            return
+
+        raw_price = str(self.price_input.value).strip().replace(",", ".")
+        try:
+            amount = Decimal(raw_price)
+        except InvalidOperation:
+            await interaction.response.send_message(
+                "Enter a valid number, such as 4 or 5.5.", ephemeral=True
+            )
+            return
+        if not amount.is_finite() or amount <= 0 or amount > Decimal("1000000"):
+            await interaction.response.send_message(
+                "The price must be greater than zero and no more than 1,000,000M.",
+                ephemeral=True,
+            )
+            return
+
+        self.config.vip_roles[name] = (float(amount), role.id)
+        try:
+            self.store.save(self.config)
+        except OSError:
+            self.config.vip_roles.pop(name, None)
+            logger.exception("Could not save the new VIP product")
+            await interaction.response.send_message(
+                "The product could not be saved. Check the bot's persistent data folder.",
+                ephemeral=True,
+            )
+            return
+
+        await send_admin_audit(
+            interaction.guild,
+            self.config,
+            f"VIP product {product_label(name)} ({float(amount):g}M) linked to "
+            f"role {role.name} by {interaction.user}.",
+        )
+        await interaction.response.send_message(
+            f"Added {product_label(name)} at {float(amount):g}M credits, linked to {role.mention}.",
+            ephemeral=True,
+        )
+
+
+class RemoveProductButton(Button):
+    def __init__(self, panel: ProductPickerView) -> None:
+        super().__init__(
+            label="Remove product",
+            style=discord.ButtonStyle.danger,
+            custom_id="disvip:admin:remove-product",
+            row=1,
+        )
+        self.panel = panel
+
+    async def callback(self, interaction: discord.Interaction) -> None:
+        view = ProductRemovalPickerView(
+            self.panel.owner_id, self.panel.config, self.panel.store
+        )
+        await interaction.response.send_message(
+            "Choose the product to remove from the shop.",
+            view=view,
+            ephemeral=True,
+        )
+
+
+class ProductRemovalPickerView(ManagedView):
+    def __init__(self, owner_id: int, config: ShopConfig, store: ShopConfigStore) -> None:
+        super().__init__(owner_id)
+        self.config = config
+        self.store = store
+        options = [
+            discord.SelectOption(
+                label=product_label(name)[:100],
+                description=f"{price:g}M credits",
+                value=name,
+            )
+            for name, (price, _) in config.vip_roles.items()
+        ][:25]
+        self.add_item(ProductRemovalSelect(self, options))
+
+
+class ProductRemovalSelect(Select):
+    def __init__(
+        self, panel: ProductRemovalPickerView,
+        options: list[discord.SelectOption],
+    ) -> None:
+        self.panel = panel
+        super().__init__(
+            placeholder="Select a product to remove",
+            options=options,
+            min_values=1,
+            max_values=1,
+            row=0,
+        )
+
+    async def callback(self, interaction: discord.Interaction) -> None:
+        product_name = self.values[0]
+        pending = pending_product_count(interaction.guild, self.panel.config, product_name)
+        if pending:
+            await interaction.response.send_message(
+                f"This product has {pending} pending purchase request(s). Complete them first.",
+                ephemeral=True,
+            )
+            return
+        view = ConfirmProductRemovalView(
+            self.panel.owner_id, self.panel.config,
+            self.panel.store, product_name,
+        )
+        await interaction.response.send_message(
+            f"Remove {product_label(product_name)} from the shop? "
+            "This does not delete the Discord role or remove it from members who already have it.",
+            view=view,
+            ephemeral=True,
+        )
+
+
+class ConfirmProductRemovalView(ManagedView):
+    def __init__(
+        self, owner_id: int, config: ShopConfig,
+        store: ShopConfigStore, product_name: str,
+    ) -> None:
+        super().__init__(owner_id, timeout=180)
+        self.config = config
+        self.store = store
+        self.product_name = product_name
+
+    @discord.ui.button(
+        label="Confirm removal",
+        style=discord.ButtonStyle.danger,
+        custom_id="disvip:admin:confirm-product-removal",
+        row=0,
+    )
+    async def confirm(self, interaction: discord.Interaction, button: Button) -> None:
+        if self.product_name not in self.config.vip_roles:
+            await interaction.response.edit_message(
+                content="This product was already removed.", view=None
+            )
+            return
+        if pending_product_count(interaction.guild, self.config, self.product_name):
+            await interaction.response.send_message(
+                "This product now has pending purchase requests. Complete them before removing it.",
+                ephemeral=True,
+            )
+            return
+        removed = self.config.vip_roles.pop(self.product_name)
+        try:
+            self.store.save(self.config)
+        except OSError:
+            self.config.vip_roles[self.product_name] = removed
+            logger.exception("Could not save VIP product removal")
+            await interaction.response.send_message(
+                "The product could not be removed. Check the bot's persistent data folder.",
+                ephemeral=True,
+            )
+            return
+        await send_admin_audit(
+            interaction.guild,
+            self.config,
+            f"VIP product {product_label(self.product_name)} removed from the shop by {interaction.user}.",
+        )
+        await interaction.response.edit_message(
+            content=f"Removed {product_label(self.product_name)} from the shop. The Discord role itself was not deleted.",
+            view=None,
+        )
+
+    @discord.ui.button(
+        label="Cancel",
+        style=discord.ButtonStyle.secondary,
+        custom_id="disvip:admin:cancel-product-removal",
+        row=0,
+    )
+    async def cancel(self, interaction: discord.Interaction, button: Button) -> None:
+        await interaction.response.edit_message(
+            content="Product removal cancelled.", view=None
+        )
+
+
 def register_admin_command(
     tree: app_commands.CommandTree,
     settings: Settings,
