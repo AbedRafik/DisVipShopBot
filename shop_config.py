@@ -55,8 +55,22 @@ class ShopConfigStore:
             payload = json.loads(self.path.read_text(encoding="utf-8"))
             if not isinstance(payload, dict):
                 raise ValueError("The settings file must contain a JSON object")
-        except (OSError, json.JSONDecodeError, ValueError):
+        except json.JSONDecodeError as exc:
+            logger.warning(
+                "Shop settings file %s is invalid (%s); environment defaults will be used",
+                self.path,
+                exc,
+            )
+            return config
+        except OSError:
             logger.exception("Could not read shop settings; environment defaults will be used")
+            return config
+        except ValueError as exc:
+            logger.warning(
+                "Shop settings file %s has invalid data (%s); environment defaults will be used",
+                self.path,
+                exc,
+            )
             return config
 
         for key in ("paid_category_id", "seller_role_id", "log_channel_id"):
