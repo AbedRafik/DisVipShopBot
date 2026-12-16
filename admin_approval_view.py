@@ -142,9 +142,8 @@ class AdminApprovalView(View):
             logger.exception("Failed to write a VIP shop audit log")
 
     @discord.ui.button(
-        label="✅ Approve Sale",
+        label="Approve sale",
         style=discord.ButtonStyle.green,
-        emoji="💰",
         custom_id="disvip:ticket:approve",
     )
     async def approve(self, interaction: discord.Interaction, button: Button) -> None:
@@ -209,12 +208,11 @@ class AdminApprovalView(View):
                 return
 
             embed = discord.Embed(
-                title="🎉 Purchase Approved",
+                title="Purchase approved",
                 description=(
-                    f"👤 **Member:** <@{member.id}>\n"
-                    f"🏅 **Role:** {discord.utils.escape_markdown(role.name)}\n\n"
-                    "✅ Your purchase has been completed successfully.\n"
-                    "Thank you for your support! 💖"
+                    f"**Member:** <@{member.id}>\n"
+                    f"**Role:** {discord.utils.escape_markdown(self.role_name.split('「')[-1].removesuffix('」'))}\n\n"
+                    "Your purchase has been completed successfully."
                 ),
                 color=discord.Color.green(),
                 timestamp=datetime.now(timezone.utc),
@@ -228,7 +226,7 @@ class AdminApprovalView(View):
             if not isinstance(channel, discord.TextChannel):
                 await self._send_log_safely(
                     guild,
-                    f"⚠️ VIP role {role.name} was assigned to {member} ({member.id}), "
+                    f"VIP role {self.role_name.split('「')[-1].removesuffix('」')} was assigned to {member} ({member.id}), "
                     "but its purchase ticket channel could not be found.",
                 )
                 await interaction.followup.send(
@@ -251,16 +249,15 @@ class AdminApprovalView(View):
             await self._mark_processed(interaction, "approved", "VIP purchase approved")
             await self._send_log_safely(
                 guild,
-                f"✅ VIP role {role.name} approved for {member} ({member.id}) "
+                f"VIP role {self.role_name.split('「')[-1].removesuffix('」')} approved for {member} ({member.id}) "
                 f"by {interaction.user}.",
             )
             asyncio.create_task(self._delete_after(channel, 10, "Approved VIP purchase"))
             await interaction.followup.send("The purchase has been approved.", ephemeral=True)
 
     @discord.ui.button(
-        label="❌ Reject Request",
+        label="Reject request",
         style=discord.ButtonStyle.red,
-        emoji="🚫",
         custom_id="disvip:ticket:reject",
     )
     async def reject(self, interaction: discord.Interaction, button: Button) -> None:
@@ -286,9 +283,9 @@ class AdminApprovalView(View):
                 member = None
             member_label = member.display_name if member else f"User ID {self.user_id}"
             embed = discord.Embed(
-                title="📋 Request Rejected",
+                title="Request rejected",
                 description=(
-                    f"❌ The request to purchase **{self.role_name}** has been rejected.\n"
+                    f"The request to purchase **{self.role_name.split('「')[-1].removesuffix('」')}** has been rejected.\n"
                     "This channel will be deleted automatically in 10 seconds."
                 ),
                 color=discord.Color.red(),
@@ -304,7 +301,7 @@ class AdminApprovalView(View):
             await self._mark_processed(interaction, "rejected", "VIP purchase rejected")
             await self._send_log_safely(
                 guild,
-                f"❌ VIP role request {self.role_name} from {member_label} "
+                f"VIP role request {self.role_name.split('「')[-1].removesuffix('」')} from {member_label} "
                 f"({self.user_id}) was rejected by {interaction.user}.",
             )
             asyncio.create_task(self._delete_after(channel, 10, "Rejected VIP purchase"))
