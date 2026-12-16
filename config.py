@@ -1,4 +1,4 @@
-"""Environment-based configuration for DisVipShopBot."""
+"""Environment-based bootstrap configuration for DisVipShopBot."""
 
 from __future__ import annotations
 
@@ -39,14 +39,15 @@ def _optional_snowflake(name: str, environ: Mapping[str, str]) -> int | None:
 class Settings:
     discord_token: str
     guild_id: int
-    paid_category_id: int
-    seller_role_id: int
+    paid_category_id: int | None
+    seller_role_id: int | None
     log_channel_id: int | None
     port: int
+    data_dir: str
 
 
 def load_settings(environ: Mapping[str, str] | None = None) -> Settings:
-    """Load and validate settings; ``environ`` is injectable for unit tests."""
+    """Load and validate bootstrap settings; IDs may be configured later in Discord."""
     if environ is None:
         load_dotenv()
         source: Mapping[str, str] = os.environ
@@ -65,8 +66,9 @@ def load_settings(environ: Mapping[str, str] | None = None) -> Settings:
     return Settings(
         discord_token=token,
         guild_id=_snowflake("GUILD_ID", source),
-        paid_category_id=_snowflake("PAID_VIP_CATEGORY_ID", source),
-        seller_role_id=_snowflake("SELLER_ROLE_ID", source),
+        paid_category_id=_optional_snowflake("PAID_VIP_CATEGORY_ID", source),
+        seller_role_id=_optional_snowflake("SELLER_ROLE_ID", source),
         log_channel_id=_optional_snowflake("LOG_CHANNEL_ID", source),
         port=port,
+        data_dir=source.get("DATA_DIR", "data").strip() or "data",
     )
