@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 from typing import Callable
 
@@ -12,6 +13,7 @@ from discord.ui import Button, ChannelSelect, Modal, RoleSelect, Select, TextInp
 
 from config import Settings
 from shop_config import ShopConfig, ShopConfigStore
+from role_expirations import RoleExpirationStore
 from ticket_metadata import parse_ticket_metadata
 
 logger = logging.getLogger(__name__)
@@ -20,6 +22,22 @@ logger = logging.getLogger(__name__)
 def product_label(name: str) -> str:
     """Keep stable internal keys while presenting undecorated product names."""
     return name.split("「")[-1].removesuffix("」")
+
+
+def format_role_duration(days: int | None) -> str:
+    return "Permanent" if days is None else f"{days} day(s)"
+
+
+def parse_optional_duration_days(raw_value: str) -> int | None:
+    value = raw_value.strip()
+    if not value:
+        return None
+    if not value.isascii() or not value.isdigit():
+        raise ValueError("Enter a whole number of days, or leave the field blank for permanent access.")
+    days = int(value)
+    if not 1 <= days <= 36500:
+        raise ValueError("Duration must be between 1 and 36,500 days, or blank for permanent access.")
+    return days
 
 
 def pending_ticket_count(guild: discord.Guild, config: ShopConfig) -> int:
@@ -72,7 +90,11 @@ def build_admin_embed(
     for name, (price, role_id) in config.vip_roles.items():
         role = guild.get_role(role_id)
         role_label = role.mention if role is not None else f"Missing role ({role_id})"
-        product_lines.append(f"**{discord.utils.escape_markdown(product_label(name))}** · `{price:g}M` · {role_label}")
+        duration = format_role_duration(config.role_durations_days.get(name))
+        product_lines.append(
+            f"**{discord.utils.escape_markdown(product_label(name))}** · "
+            f"`{price:g}M` · {role_label} · {duration}"
+        )
     embed.add_field(name="VIP products", value="\n".join(product_lines) or "No products configured", inline=False)
     count = pending_ticket_count(guild, config)
     embed.add_field(name="Pending requests", value=str(count), inline=True)
@@ -93,6 +115,11 @@ def build_product_embed(
         color=discord.Color.from_rgb(30, 32, 35),
     )
     embed.add_field(name="Price", value=f"`{price:g}M` credits", inline=True)
+    embed.add_field(
+        name="Role duration",
+        value=format_role_duration(config.role_durations_days.get(product_name)),
+        inline=True,
+    )
     embed.add_field(
         name="Granted role",
         value=role.mention if role else f"Missing role ({role_id})",
@@ -138,11 +165,13 @@ class AdminDashboardView(ManagedView):
         settings: Settings,
         config: ShopConfig,
         store: ShopConfigStore,
+        expiration_store: RoleExpirationStore,
     ) -> None:
         super().__init__(owner_id)
         self.settings = settings
         self.config = config
         self.store = store
+        self.expiration_store = expiration_store
         self.add_item(TicketCategorySelect(self))
         self.add_item(SellerRoleSelect(self))
         self.add_item(AuditChannelSelect(self))
@@ -405,6 +434,7 @@ class ProductEditorView(ManagedView):
         self.add_item(ProductRoleSelect(self))
         self.add_item(EditProductPriceButton(self))
         self.add_item(RefreshProductButton(self))
+        self.add_item(EditProductDurationButton(self))
 
 
 class ProductRoleSelect(RoleSelect):
@@ -412,6 +442,7 @@ class ProductRoleSelect(RoleSelect):
         self.editor = editor
         super().__init__(
             placeholder="Choose the Discord role granted for this product",
+            row=0,
             min_values=1,
             max_values=1,
         )
@@ -481,6 +512,7 @@ class EditProductPriceButton(Button):
             label="Edit price",
             style=discord.ButtonStyle.primary,
             custom_id="disvip:admin:edit-price",
+            row=1,
         )
         self.editor = editor
 
@@ -503,6 +535,7 @@ class RefreshProductButton(Button):
             label="Refresh",
             style=discord.ButtonStyle.secondary,
             custom_id="disvip:admin:refresh-product",
+            row=1,
         )
         self.editor = editor
 
@@ -645,7 +678,9 @@ class ManageMemberRolesButton(Button):
                 ephemeral=True,
             )
             return
-        view = MemberRoleAdminView(self.panel.owner_id, self.panel.config)
+        view = MemberRoleAdminView(
+            self.panel.owner_id, self.panel.config, self.panel.expiration_store
+        )
         await interaction.response.send_message(
             embed=build_member_role_embed(interaction.guild, self.panel.config, None, None),
             view=view,
@@ -654,9 +689,12 @@ class ManageMemberRolesButton(Button):
 
 
 class MemberRoleAdminView(ManagedView):
-    def __init__(self, owner_id: int, config: ShopConfig) -> None:
+    def __init__(
+        self, owner_id: int, config: ShopConfig, expiration_store: RoleExpirationStore
+    ) -> None:
         super().__init__(owner_id)
         self.config = config
+        self.expiration_store = expiration_store
         self.member_id: int | None = None
         self.product_name: str | None = None
         self.add_item(MemberRoleUserSelect(self))
@@ -849,7 +887,7 @@ class RemoveMemberVipRoleButton(Button):
             )
             return
         view = ConfirmMemberVipRoleRemovalView(
-            self.panel.owner_id, self.panel.config,
+            self.panel.owner_id, self.panel.config, self.panel.expiration_store,
             member.id, self.panel.product_name, role.id,
         )
         await interaction.response.send_message(
@@ -861,11 +899,12 @@ class RemoveMemberVipRoleButton(Button):
 
 class ConfirmMemberVipRoleRemovalView(ManagedView):
     def __init__(
-        self, owner_id: int, config: ShopConfig, member_id: int,
-        product_name: str, role_id: int,
+        self, owner_id: int, config: ShopConfig, expiration_store: RoleExpirationStore,
+        member_id: int, product_name: str, role_id: int,
     ) -> None:
         super().__init__(owner_id, timeout=180)
         self.config = config
+        self.expiration_store = expiration_store
         self.member_id = member_id
         self.product_name = product_name
         self.role_id = role_id
@@ -1272,6 +1311,7 @@ def register_admin_command(
     settings: Settings,
     config: ShopConfig,
     store: ShopConfigStore,
+    expiration_store: RoleExpirationStore,
 ) -> None:
     @tree.command(name="vipadmin", description="Manage VIP products and member roles (server managers only)")
     @app_commands.guild_only()
@@ -1291,7 +1331,7 @@ def register_admin_command(
                 "You need the Manage Server permission to open this panel.", ephemeral=True
             )
             return
-        view = AdminDashboardView(user.id, settings, config, store)
+        view = AdminDashboardView(user.id, settings, config, store, expiration_store)
         await interaction.response.send_message(
             embed=build_admin_embed(guild, config), view=view, ephemeral=True
         )
