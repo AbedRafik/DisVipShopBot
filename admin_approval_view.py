@@ -1,109 +1,313 @@
-import discord
-from discord.ui import View, Button
+"""Persistent seller controls for VIP purchase tickets."""
+
+from __future__ import annotations
+
 import asyncio
-from datetime import datetime
+import logging
+from datetime import datetime, timezone
+from typing import Awaitable, Callable
+
+import discord
+from discord.ui import Button, View
+
+from ticket_metadata import parse_ticket_metadata, serialize_ticket_metadata
+
+logger = logging.getLogger(__name__)
+LogSender = Callable[[discord.Guild, str], Awaitable[None]]
+
 
 class AdminApprovalView(View):
-    def __init__(self, role_name, user_id, channel_id, VIP_ROLES, send_log):
+    """A per-ticket persistent view whose buttons are restricted to sellers."""
+
+    def __init__(
+        self,
+        role_name: str,
+        user_id: int,
+        channel_id: int,
+        vip_roles: dict[str, tuple[float, int]],
+        send_log: LogSender,
+        seller_role_id: int,
+    ) -> None:
         super().__init__(timeout=None)
         self.role_name = role_name
-        self.user_id = user_id
-        self.channel_id = channel_id
-        self.VIP_ROLES = VIP_ROLES
+        self.user_id = int(user_id)
+        self.channel_id = int(channel_id)
+        self.vip_roles = vip_roles
         self.send_log = send_log
+        self.seller_role_id = int(seller_role_id)
+        self._action_lock = asyncio.Lock()
+        self._processed = False
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
-        seller_role_id = 123456789012345678  # ← Set the seller role ID here
-        seller_role = interaction.guild.get_role(seller_role_id)
-        if seller_role not in interaction.user.roles:
-            await interaction.response.send_message("❌ This button is only available to members with the Seller role.", ephemeral=True)
+        guild = interaction.guild
+        user = interaction.user
+        if guild is None or not isinstance(user, discord.Member):
+            await interaction.response.send_message(
+                "This action is only available inside the configured server.", ephemeral=True
+            )
+            return False
+        if interaction.channel_id != self.channel_id:
+            await interaction.response.send_message(
+                "This control does not belong to the current purchase ticket.", ephemeral=True
+            )
+            return False
+
+        channel = interaction.channel
+        metadata = parse_ticket_metadata(
+            channel.topic if isinstance(channel, discord.TextChannel) else None
+        )
+        if (
+            metadata is None
+            or metadata["status"] != "pending"
+            or metadata["user_id"] != self.user_id
+            or metadata["role_name"] != self.role_name
+        ):
+            await interaction.response.send_message(
+                "This purchase request is no longer pending or its ticket data is invalid.",
+                ephemeral=True,
+            )
+            return False
+
+        seller_role = guild.get_role(self.seller_role_id)
+        if seller_role is None:
+            await interaction.response.send_message(
+                "The configured Seller role no longer exists. Please contact an administrator.",
+                ephemeral=True,
+            )
+            return False
+        if seller_role not in user.roles:
+            await interaction.response.send_message(
+                "You need the Seller role to process purchase requests.", ephemeral=True
+            )
             return False
         return True
 
-    @discord.ui.button(label="✅ Approve Sale", style=discord.ButtonStyle.green, emoji="💰")
-    async def approve(self, interaction: discord.Interaction, button: Button):
-        guild = interaction.guild
+    async def _get_member(self, guild: discord.Guild) -> discord.Member | None:
         member = guild.get_member(self.user_id)
-        _, role_id = self.VIP_ROLES.get(self.role_name, (None, None))
-        role = guild.get_role(role_id) if role_id else None
+        if member is not None:
+            return member
+        try:
+            return await guild.fetch_member(self.user_id)
+        except discord.NotFound:
+            return None
+        except discord.HTTPException:
+            logger.exception("Could not fetch ticket member %s", self.user_id)
+            raise
 
-        if not member:
-            await interaction.response.send_message("❌ The user could not be found in the server (they may have left).", ephemeral=True)
-            return
+    async def _mark_processed(
+        self, interaction: discord.Interaction, status: str, reason: str
+    ) -> None:
+        self._processed = True
+        for child in self.children:
+            if isinstance(child, Button):
+                child.disabled = True
 
-        if not role:
-            await interaction.response.send_message("❌ The role could not be found. Make sure the role ID is correct and the role exists.", ephemeral=True)
-            return
+        channel = interaction.guild.get_channel(self.channel_id) if interaction.guild else None
+        if isinstance(channel, discord.TextChannel):
+            current = parse_ticket_metadata(channel.topic)
+            if current is not None:
+                channel_topic = serialize_ticket_metadata(
+                    user_id=current["user_id"],
+                    role_name=current["role_name"],
+                    message_id=current["message_id"],
+                    status=status,
+                )
+                try:
+                    await channel.edit(topic=channel_topic, reason=reason)
+                except discord.HTTPException:
+                    logger.exception("Could not update ticket status for channel %s", channel.id)
 
-        await member.add_roles(role)
+        if interaction.message is not None:
+            try:
+                await interaction.message.edit(view=self)
+            except discord.HTTPException:
+                logger.exception("Could not disable processed ticket controls")
 
-        embed = discord.Embed(
-            title="🎉 Congratulations!",
-            description=(
-                f"👤 **Member:** {member.mention}\n"
-                f"🏅 **Role:** {role.name}\n"
-                "\n✅ Your purchase has been completed successfully.\n"
-                "Thank you for your support! 💖"
-            ),
-            color=discord.Color.green(),
-            timestamp=datetime.utcnow()
-        )
-        embed.set_thumbnail(url=member.display_avatar.url)
-        embed.set_footer(text="Approved by the administration")
+    async def _delete_after(self, channel: discord.TextChannel, delay: int, reason: str) -> None:
+        await asyncio.sleep(delay)
+        try:
+            await channel.delete(reason=reason)
+        except discord.NotFound:
+            pass
+        except discord.Forbidden:
+            logger.exception("Missing permission to delete ticket channel %s", channel.id)
+        except discord.HTTPException:
+            logger.exception("Failed to delete ticket channel %s", channel.id)
 
-        await interaction.channel.send(embed=embed)
-        await self.send_log(guild, f"✅ Role {role.name} was sold to {member.name}")
-        await interaction.response.defer()
-        await asyncio.sleep(5)
-        channel = guild.get_channel(self.channel_id)
-        if channel:
-            await channel.delete()
+    async def _send_log_safely(self, guild: discord.Guild, message: str) -> None:
+        try:
+            await self.send_log(guild, message)
+        except discord.HTTPException:
+            # Logging must never undo a successful role assignment or ticket decision.
+            logger.exception("Failed to write a VIP shop audit log")
 
-    @discord.ui.button(label="❌ Reject Request", style=discord.ButtonStyle.red, emoji="🚫")
-    async def reject(self, interaction: discord.Interaction, button: Button):
-        guild = interaction.guild
-        member = guild.get_member(self.user_id)
+    @discord.ui.button(
+        label="✅ Approve Sale",
+        style=discord.ButtonStyle.green,
+        emoji="💰",
+        custom_id="disvip:ticket:approve",
+    )
+    async def approve(self, interaction: discord.Interaction, button: Button) -> None:
+        async with self._action_lock:
+            if self._processed:
+                await interaction.response.send_message(
+                    "This request has already been processed.", ephemeral=True
+                )
+                return
+            await interaction.response.defer(ephemeral=True, thinking=True)
 
-        embed = discord.Embed(
-            title="📋 Request Rejected",
-            description=(
-                f"❌ Your request to purchase the **{self.role_name}** role has been rejected.\n"
-                "This channel will be deleted automatically in 30 seconds."
-            ),
-            color=discord.Color.red(),
-            timestamp=datetime.utcnow()
-        )
+            guild = interaction.guild
+            if guild is None:
+                await interaction.followup.send(
+                    "The server could not be identified.", ephemeral=True
+                )
+                return
 
-        if member:
-            embed.set_footer(text=f"Member: {member.display_name}", icon_url=member.display_avatar.url)
+            role_data = self.vip_roles.get(self.role_name)
+            role = guild.get_role(role_data[1]) if role_data else None
+            if role is None:
+                await interaction.followup.send(
+                    "The configured VIP role could not be found. No changes were made.",
+                    ephemeral=True,
+                )
+                return
+            if not role.is_assignable():
+                await interaction.followup.send(
+                    "The bot cannot assign this role. Move its highest role above the VIP "
+                    "role and check the Manage Roles permission.",
+                    ephemeral=True,
+                )
+                return
 
-        await interaction.channel.send(embed=embed)
-        await self.send_log(guild, f"❌ The request for {self.role_name} from user ID {self.user_id} was rejected")
-        await interaction.response.defer()
-        await asyncio.sleep(30)
-        channel = guild.get_channel(self.channel_id)
-        if channel:
-            await channel.delete()
+            try:
+                member = await self._get_member(guild)
+                if member is None:
+                    await interaction.followup.send(
+                        "The customer is no longer a member of this server. "
+                        "The request was not approved.",
+                        ephemeral=True,
+                    )
+                    return
+                if role not in member.roles:
+                    await member.add_roles(
+                        role, reason=f"VIP shop purchase approved by {interaction.user}"
+                    )
+            except discord.Forbidden:
+                await interaction.followup.send(
+                    "Discord denied the role assignment. Check the bot's Manage Roles "
+                    "permission and role hierarchy.",
+                    ephemeral=True,
+                )
+                return
+            except discord.HTTPException:
+                logger.exception("Role assignment failed for member %s", self.user_id)
+                await interaction.followup.send(
+                    "Discord could not complete the role assignment. The request remains "
+                    "pending; please retry.",
+                    ephemeral=True,
+                )
+                return
 
-    async def send_request_message(self, channel, member):
-        color = discord.Color.gold() if "VIP" in self.role_name else discord.Color.blue()
-        overwrite = discord.PermissionOverwrite(view_channel=True, send_messages=True, read_message_history=True)
-        await channel.set_permissions(member, overwrite=overwrite)
+            embed = discord.Embed(
+                title="🎉 Purchase Approved",
+                description=(
+                    f"👤 **Member:** <@{member.id}>\n"
+                    f"🏅 **Role:** {discord.utils.escape_markdown(role.name)}\n\n"
+                    "✅ Your purchase has been completed successfully.\n"
+                    "Thank you for your support! 💖"
+                ),
+                color=discord.Color.green(),
+                timestamp=datetime.now(timezone.utc),
+            )
+            embed.set_thumbnail(url=member.display_avatar.url)
+            embed.set_footer(text=f"Approved by {interaction.user.display_name}")
 
-        embed = discord.Embed(
-            title="📬 New Role Purchase Request",
-            description=(
-                f"👤 **Member:** {member.mention}\n"
-                f"🔖 **Requested role:** {self.role_name}\n\n"
-                "Please use the buttons below to approve or reject this request."
-            ),
-            color=color,
-            timestamp=datetime.utcnow()
-        )
-        embed.set_thumbnail(url=member.display_avatar.url)
-        embed.set_footer(text="Request date • This channel will be deleted automatically after processing")
+            channel = interaction.channel
+            if not isinstance(channel, discord.TextChannel) or channel.id != self.channel_id:
+                channel = guild.get_channel(self.channel_id)
+            if not isinstance(channel, discord.TextChannel):
+                await self._send_log_safely(
+                    guild,
+                    f"⚠️ VIP role {role.name} was assigned to {member} ({member.id}), "
+                    "but its purchase ticket channel could not be found.",
+                )
+                await interaction.followup.send(
+                    "The role was assigned, but the ticket channel is no longer available.",
+                    ephemeral=True,
+                )
+                return
 
-        await channel.send(embed=embed, view=self)
+            try:
+                await channel.send(
+                    embed=embed,
+                    allowed_mentions=discord.AllowedMentions(
+                        users=[member], roles=False, everyone=False
+                    ),
+                )
+            except discord.HTTPException:
+                logger.exception(
+                    "Could not send purchase confirmation to channel %s", channel.id
+                )
+            await self._mark_processed(interaction, "approved", "VIP purchase approved")
+            await self._send_log_safely(
+                guild,
+                f"✅ VIP role {role.name} approved for {member} ({member.id}) "
+                f"by {interaction.user}.",
+            )
+            asyncio.create_task(self._delete_after(channel, 10, "Approved VIP purchase"))
+            await interaction.followup.send("The purchase has been approved.", ephemeral=True)
 
+    @discord.ui.button(
+        label="❌ Reject Request",
+        style=discord.ButtonStyle.red,
+        emoji="🚫",
+        custom_id="disvip:ticket:reject",
+    )
+    async def reject(self, interaction: discord.Interaction, button: Button) -> None:
+        async with self._action_lock:
+            if self._processed:
+                await interaction.response.send_message(
+                    "This request has already been processed.", ephemeral=True
+                )
+                return
+            await interaction.response.defer(ephemeral=True, thinking=True)
 
+            guild = interaction.guild
+            channel = guild.get_channel(self.channel_id) if guild else None
+            if guild is None or not isinstance(channel, discord.TextChannel):
+                await interaction.followup.send(
+                    "The request channel could not be found.", ephemeral=True
+                )
+                return
 
+            try:
+                member = await self._get_member(guild)
+            except discord.HTTPException:
+                member = None
+            member_label = member.display_name if member else f"User ID {self.user_id}"
+            embed = discord.Embed(
+                title="📋 Request Rejected",
+                description=(
+                    f"❌ The request to purchase **{self.role_name}** has been rejected.\n"
+                    "This channel will be deleted automatically in 10 seconds."
+                ),
+                color=discord.Color.red(),
+                timestamp=datetime.now(timezone.utc),
+            )
+            if member is not None:
+                embed.set_footer(text=f"Member: {member_label}", icon_url=member.display_avatar.url)
+
+            try:
+                await channel.send(embed=embed)
+            except discord.HTTPException:
+                logger.exception("Could not send rejection notice to channel %s", channel.id)
+            await self._mark_processed(interaction, "rejected", "VIP purchase rejected")
+            await self._send_log_safely(
+                guild,
+                f"❌ VIP role request {self.role_name} from {member_label} "
+                f"({self.user_id}) was rejected by {interaction.user}.",
+            )
+            asyncio.create_task(self._delete_after(channel, 10, "Rejected VIP purchase"))
+            await interaction.followup.send(
+                "The purchase request has been rejected.", ephemeral=True
+            )
