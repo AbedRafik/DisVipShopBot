@@ -521,7 +521,6 @@ async def auto_cleanup_channels() -> None:
     guild = bot.get_guild(SETTINGS.guild_id)
     if guild is None:
         return
-    category = guild.get_channel(SETTINGS.paid_category_id)
     if SHOP_CONFIG.paid_category_id is None:
         return
     category = guild.get_channel(SHOP_CONFIG.paid_category_id)
