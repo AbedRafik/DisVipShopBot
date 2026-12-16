@@ -529,6 +529,117 @@ class EditProductPriceButton(Button):
         )
 
 
+class EditProductDurationButton(Button):
+    def __init__(self, editor: ProductEditorView) -> None:
+        super().__init__(
+            label="Edit role duration",
+            style=discord.ButtonStyle.secondary,
+            custom_id="disvip:admin:edit-duration",
+            row=2,
+        )
+        self.editor = editor
+
+    async def callback(self, interaction: discord.Interaction) -> None:
+        current = self.editor.config.role_durations_days.get(self.editor.product_name)
+        await interaction.response.send_modal(
+            ProductDurationModal(
+                self.editor.owner_id,
+                self.editor.config,
+                self.editor.store,
+                self.editor.product_name,
+                current,
+            )
+        )
+
+
+class ProductDurationModal(Modal, title="Set VIP role duration"):
+    def __init__(
+        self,
+        owner_id: int,
+        config: ShopConfig,
+        store: ShopConfigStore,
+        product_name: str,
+        current_duration_days: int | None,
+    ) -> None:
+        super().__init__(timeout=300)
+        self.owner_id = owner_id
+        self.config = config
+        self.store = store
+        self.product_name = product_name
+        self.duration_input = TextInput(
+            label="Duration in days",
+            placeholder="Leave blank for permanent access",
+            default=str(current_duration_days) if current_duration_days is not None else "",
+            min_length=0,
+            max_length=5,
+            required=False,
+        )
+        self.add_item(self.duration_input)
+
+    async def on_submit(self, interaction: discord.Interaction) -> None:
+        if interaction.user.id != self.owner_id:
+            await interaction.response.send_message(
+                "This form belongs to another manager.", ephemeral=True
+            )
+            return
+        if (
+            interaction.guild is None
+            or not isinstance(interaction.user, discord.Member)
+            or not (
+                interaction.user.guild_permissions.manage_guild
+                or interaction.user.guild_permissions.administrator
+            )
+        ):
+            await interaction.response.send_message(
+                "You need the Manage Server permission to change VIP role duration.",
+                ephemeral=True,
+            )
+            return
+        if self.product_name not in self.config.vip_roles:
+            await interaction.response.send_message(
+                "This product no longer exists.", ephemeral=True
+            )
+            return
+        pending = pending_product_count(interaction.guild, self.config, self.product_name)
+        if pending:
+            await interaction.response.send_message(
+                "This product has pending purchase requests. Complete or reject them before changing its duration.",
+                ephemeral=True,
+            )
+            return
+        try:
+            duration_days = parse_optional_duration_days(str(self.duration_input.value))
+        except ValueError as exc:
+            await interaction.response.send_message(str(exc), ephemeral=True)
+            return
+
+        old_duration = self.config.role_durations_days.get(self.product_name)
+        self.config.role_durations_days[self.product_name] = duration_days
+        try:
+            self.store.save(self.config)
+        except OSError:
+            self.config.role_durations_days[self.product_name] = old_duration
+            logger.exception("Could not save VIP product duration")
+            await interaction.response.send_message(
+                "The duration could not be saved. Check the bot's persistent data folder.",
+                ephemeral=True,
+            )
+            return
+
+        duration_label = format_role_duration(duration_days)
+        await send_admin_audit(
+            interaction.guild,
+            self.config,
+            f"VIP role duration for {product_label(self.product_name)} changed to "
+            f"{duration_label} by {interaction.user}. Existing member expirations are unchanged.",
+        )
+        await interaction.response.send_message(
+            f"Role duration for **{product_label(self.product_name)}** is now **{duration_label}**. "
+            "This applies to future role grants only; existing expirations are unchanged.",
+            ephemeral=True,
+        )
+
+
 class RefreshProductButton(Button):
     def __init__(self, editor: ProductEditorView) -> None:
         super().__init__(
