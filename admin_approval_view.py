@@ -198,28 +198,17 @@ class AdminApprovalView(View):
                         ephemeral=True,
                     )
                     return
-                was_already_assigned = role in member.roles
-                if not was_already_assigned:
-                    await member.add_roles(
-                        role, reason=f"VIP shop purchase approved by {interaction.user}"
-                    )
-            except discord.Forbidden:
-                await interaction.followup.send(
-                    "Discord denied the role assignment. Check the bot's Manage Roles "
-                    "permission and role hierarchy.",
-                    ephemeral=True,
-                )
-                return
             except discord.HTTPException:
-                logger.exception("Role assignment failed for member %s", self.user_id)
+                logger.exception("Could not load member %s for ticket approval", self.user_id)
                 await interaction.followup.send(
-                    "Discord could not complete the role assignment. The request remains "
-                    "pending; please retry.",
+                    "Discord could not load the customer. The request remains pending; please retry.",
                     ephemeral=True,
                 )
                 return
 
+            was_already_assigned = role in member.roles
             duration_days = self.duration_days
+            previous_expiration = self.expiration_store.get(guild.id, member.id, role.id)
             try:
                 if duration_days is None:
                     self.expiration_store.clear_expiration(guild.id, member.id, role.id)
@@ -232,23 +221,51 @@ class AdminApprovalView(View):
                 logger.exception(
                     "Could not persist VIP role expiry for member %s", member.id
                 )
-                if not was_already_assigned:
-                    try:
-                        await member.remove_roles(
-                            role, reason="Rollback: role expiry could not be saved"
-                        )
-                    except discord.HTTPException:
-                        logger.critical(
-                            "Could not roll back VIP role %s from member %s after expiry save failed",
-                            role.id,
-                            member.id,
-                        )
                 await interaction.followup.send(
                     "The role could not be safely scheduled. The sale remains pending. "
                     "Check the bot's persistent data folder and retry.",
                     ephemeral=True,
                 )
                 return
+
+            if not was_already_assigned:
+                try:
+                    await member.add_roles(
+                        role, reason=f"VIP shop purchase approved by {interaction.user}"
+                    )
+                except discord.Forbidden:
+                    try:
+                        if previous_expiration is None:
+                            self.expiration_store.clear_expiration(guild.id, member.id, role.id)
+                        else:
+                            self.expiration_store.set_expiration(
+                                guild.id,
+                                member.id,
+                                role.id,
+                                previous_expiration.expires_at,
+                            )
+                    except (OSError, ValueError):
+                        logger.critical(
+                            "Could not restore the previous expiry after Discord denied role assignment",
+                            exc_info=True,
+                        )
+                    await interaction.followup.send(
+                        "Discord denied the role assignment. Check the bot's Manage Roles "
+                        "permission and role hierarchy.",
+                        ephemeral=True,
+                    )
+                    return
+                except discord.HTTPException:
+                    # The request outcome may be ambiguous. Keep the requested expiry:
+                    # the scheduler removes the role if Discord did grant it, or drops
+                    # the record when it confirms the member does not have the role.
+                    logger.exception("Role assignment result is uncertain for member %s", member.id)
+                    await interaction.followup.send(
+                        "Discord could not confirm the role change. The request remains pending; "
+                        "please retry. Any temporary grant is already scheduled for expiry.",
+                        ephemeral=True,
+                    )
+                    return
 
             duration_label = "Permanent" if duration_days is None else f"{duration_days} day(s)"
             embed = discord.Embed(
