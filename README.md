@@ -5,7 +5,7 @@ A Discord VIP role shop with private purchase tickets and seller approval. Serve
 ## What the bot does
 
 - `/vipshop` lets members browse the available VIP roles and request a purchase.
-- `/vipadmin` gives server managers a private control panel for shop settings and products.
+- `/vipadmin` gives server managers a private control panel for shop settings, product creation/removal, and member role changes.
 - Sellers approve or reject private purchase requests. Approval assigns the selected Discord role.
 - Pending ticket controls are restored after a bot restart.
 - Incomplete requests expire after 24 hours; processed tickets are removed automatically.
@@ -40,9 +40,9 @@ A Discord VIP role shop with private purchase tickets and seller approval. Serve
 
 ## Admin panel
 
-`/vipadmin` is visible to server managers and responds privately. It lets managers choose channels and roles from Discord's own pickers, edit product prices in a small form, and change the role granted by each product.
+`/vipadmin` is visible to server managers and responds privately. It lets managers choose channels and roles from Discord's own pickers, add products by selecting a Discord role and entering a name and price, remove products with confirmation, edit prices, and change the role granted by each product. They can also select a member and grant or remove a configured VIP role from that member. Role removals require a second confirmation and are recorded in the audit log.
 
-To avoid losing access to open requests, the panel blocks changes to the ticket category or Seller role while tickets are pending. It also prevents changing a product's Discord role while that product has pending requests. Complete or reject those requests first, then make the change.
+To avoid losing access to open requests, the panel blocks changes to the ticket category or Seller role while tickets are pending. It also blocks changing or removing a product while that product has pending requests. Complete or reject those requests first, then make the change. Removing a product removes it from the shop catalogue only; it does not delete the Discord role or strip it from existing members. Granting or removing a member's role changes only that member's Discord role; it does not process a payment or modify purchase records.
 
 Settings are saved to `DATA_DIR/shop_config.json` (defaults to `data/shop_config.json`). On a VPS, keep this folder between deployments. On Docker or a hosting platform with an ephemeral filesystem, mount a persistent volume and set `DATA_DIR` to that mount path. Without persistent storage, admin changes may be lost when the host replaces the container.
 
