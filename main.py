@@ -156,7 +156,7 @@ class VIPBot(discord.Client):
                 channel.id,
                 VIP_ROLES,
                 send_log,
-                SHOP_CONFIG.seller_role_id,
+                int(SHOP_CONFIG.seller_role_id),
             )
             self.add_view(view, message_id=message_id)
 
@@ -227,14 +227,14 @@ class VIPSelect(Select):
     def __init__(self) -> None:
         options = [
             discord.SelectOption(
-                label=role_name,
+                label=role_name.split("「")[-1].removesuffix("」"),
                 description=f"Price: {price:g}M credits",
                 value=role_name,
             )
             for role_name, (price, _) in VIP_ROLES.items()
         ]
         super().__init__(
-            placeholder="Select a VIP role to purchase...",
+            placeholder="Select a VIP role",
             options=options,
             custom_id="disvip:shop:select-role",
             min_values=1,
@@ -469,7 +469,8 @@ class ConfirmPurchaseView(View):
 
         await send_log(
             guild,
-            f"📨 New VIP purchase request: {member} ({member.id}) requested {self.role_name}.",
+            f"New VIP purchase request: {member} ({member.id}) requested "
+            f"{self.role_name.split('「')[-1].removesuffix('」')}.",
         )
         await interaction.followup.send(
             f"Your private purchase ticket has been created: {channel.mention}", ephemeral=True
@@ -521,8 +522,11 @@ async def auto_cleanup_channels() -> None:
     if guild is None:
         return
     category = guild.get_channel(SETTINGS.paid_category_id)
+    if SHOP_CONFIG.paid_category_id is None:
+        return
+    category = guild.get_channel(SHOP_CONFIG.paid_category_id)
     if not isinstance(category, discord.CategoryChannel):
-        logger.error("Purchase category %s is missing", SETTINGS.paid_category_id)
+        logger.error("Purchase category %s is missing", SHOP_CONFIG.paid_category_id)
         return
 
     cutoff = datetime.now(timezone.utc) - timedelta(hours=24)
