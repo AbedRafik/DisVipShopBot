@@ -274,6 +274,7 @@ class ManageProductsButton(Button):
             label="Manage VIP products",
             style=discord.ButtonStyle.primary,
             custom_id="disvip:admin:manage-products",
+            row=3,
         )
         self.panel = panel
 
@@ -295,6 +296,7 @@ class ClearAuditChannelButton(Button):
             label="Use #logs by name",
             style=discord.ButtonStyle.secondary,
             custom_id="disvip:admin:clear-log-channel",
+            row=3,
         )
         self.panel = panel
 
@@ -314,6 +316,7 @@ class RefreshDashboardButton(Button):
             label="Refresh",
             style=discord.ButtonStyle.secondary,
             custom_id="disvip:admin:refresh",
+            row=3,
         )
         self.panel = panel
 
