@@ -29,6 +29,8 @@ class DiscordViewSmokeTests(unittest.TestCase):
                 vip_roles=main.VIP_ROLES,
                 send_log=main.send_log,
                 seller_role_id=323456789012345678,
+                duration_days=30,
+                expiration_store=main.EXPIRATION_STORE,
             )
             self.assertTrue(ticket_view.is_persistent())
             custom_ids = [item.custom_id for item in ticket_view.children]
@@ -43,6 +45,7 @@ class DiscordViewSmokeTests(unittest.TestCase):
                 settings=main.SETTINGS,
                 config=main.SHOP_CONFIG,
                 store=main.CONFIG_STORE,
+                expiration_store=main.EXPIRATION_STORE,
             )
             self.assertEqual(len(admin_view.children), 7)
             self.assertEqual(
@@ -63,9 +66,24 @@ class DiscordViewSmokeTests(unittest.TestCase):
             self.assertEqual(len(product_view.children), 3)
             self.assertEqual([item.row for item in product_view.children], [0, 1, 1])
 
-            member_view = MemberRoleAdminView(123456789012345678, main.SHOP_CONFIG)
+            member_view = MemberRoleAdminView(
+                123456789012345678, main.SHOP_CONFIG, main.EXPIRATION_STORE
+            )
             self.assertEqual(len(member_view.children), 4)
             self.assertEqual([item.row for item in member_view.children], [0, 1, 2, 2])
+
+            from admin_panel import ProductEditorView, ProductDurationModal
+            product_name = next(iter(main.SHOP_CONFIG.vip_roles))
+            editor = ProductEditorView(
+                123456789012345678, main.SETTINGS, main.SHOP_CONFIG,
+                main.CONFIG_STORE, product_name,
+            )
+            self.assertEqual([item.row for item in editor.children], [0, 1, 1, 2])
+            duration_modal = ProductDurationModal(
+                123456789012345678, main.SHOP_CONFIG, main.CONFIG_STORE,
+                product_name, None,
+            )
+            self.assertFalse(duration_modal.duration_input.required)
 
             role_picker = AddProductRolePickerView(
                 123456789012345678, main.SHOP_CONFIG, main.CONFIG_STORE
@@ -82,6 +100,7 @@ class DiscordViewSmokeTests(unittest.TestCase):
             remove_member_role = ConfirmMemberVipRoleRemovalView(
                 123456789012345678,
                 main.SHOP_CONFIG,
+                main.EXPIRATION_STORE,
                 123456789012345678,
                 next(iter(main.SHOP_CONFIG.vip_roles)),
                 next(iter(main.SHOP_CONFIG.vip_roles.values()))[1],
