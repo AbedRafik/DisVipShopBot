@@ -767,6 +767,18 @@ def build_member_role_embed(
         inline=True,
     )
     embed.add_field(name="Discord role", value=role.mention if role else "Select a product", inline=False)
+    if product_name:
+        embed.add_field(
+            name="Configured duration",
+            value=format_role_duration(config.role_durations_days.get(product_name)),
+            inline=True,
+        )
+    if member and role:
+        embed.add_field(
+            name="Current assignment",
+            value="Assigned" if role in member.roles else "Not assigned",
+            inline=True,
+        )
     if note:
         embed.description = f"{note}\\n\\n{embed.description}"
     return embed
