@@ -33,6 +33,9 @@ A Discord VIP role shop with private purchase tickets and seller approval. Serve
    - the trusted Seller role that can view and process tickets
    - the audit-log channel (optional)
    - the Discord role and price for each VIP product
+   - which member receives or loses a configured VIP role
+
+   To add a brand-new server role, create it under **Server Settings → Roles** first and move the bot's highest role above it. Then open `/vipadmin` → **Manage VIP products** → **Add product**, select that role, and enter the product name and price. To grant or remove a role from a member, open `/vipadmin` → **Manage member roles**, select the member and product, then choose the action. Removing a member's role asks for confirmation.
 
    The panel saves changes automatically. No Discord IDs need to be copied by hand.
 
