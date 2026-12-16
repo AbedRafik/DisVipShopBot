@@ -1,0 +1,68 @@
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+from config import Settings
+from shop_config import ShopConfig, ShopConfigStore
+
+
+class ShopConfigStoreTests(unittest.TestCase):
+    def setUp(self):
+        self.temp_dir = tempfile.TemporaryDirectory()
+        self.store = ShopConfigStore(self.temp_dir.name)
+        self.settings = Settings(
+            discord_token="not-a-real-token",
+            guild_id=123456789012345678,
+            paid_category_id=None,
+            seller_role_id=None,
+            log_channel_id=None,
+            port=8080,
+            data_dir=self.temp_dir.name,
+        )
+        self.products = {
+            "VIP Member": (4.0, 223456789012345678),
+            "Royal VIP": (5.5, 323456789012345678),
+        }
+
+    def tearDown(self):
+        self.temp_dir.cleanup()
+
+    def test_environment_defaults_load_without_shop_ids(self):
+        config = self.store.load(self.settings, self.products)
+        self.assertIsNone(config.paid_category_id)
+        self.assertIsNone(config.seller_role_id)
+        self.assertEqual(config.vip_roles, self.products)
+
+    def test_saved_settings_survive_reload(self):
+        config = ShopConfig(
+            paid_category_id=423456789012345678,
+            seller_role_id=523456789012345678,
+            log_channel_id=623456789012345678,
+            vip_roles={"VIP Member": (8.5, 223456789012345678), "Royal VIP": (5.5, 323456789012345678)},
+        )
+        self.store.save(config)
+        loaded = self.store.load(self.settings, self.products)
+        self.assertEqual(loaded.paid_category_id, config.paid_category_id)
+        self.assertEqual(loaded.seller_role_id, config.seller_role_id)
+        self.assertEqual(loaded.log_channel_id, config.log_channel_id)
+        self.assertEqual(loaded.vip_roles, config.vip_roles)
+
+    def test_invalid_product_values_fall_back_to_defaults(self):
+        self.store.path.parent.mkdir(parents=True, exist_ok=True)
+        self.store.path.write_text(
+            json.dumps({"vip_roles": {"VIP Member": {"price": -1, "role_id": True}}}),
+            encoding="utf-8",
+        )
+        loaded = self.store.load(self.settings, self.products)
+        self.assertEqual(loaded.vip_roles["VIP Member"], self.products["VIP Member"])
+
+    def test_malformed_file_uses_defaults(self):
+        self.store.path.parent.mkdir(parents=True, exist_ok=True)
+        self.store.path.write_text("{not-json", encoding="utf-8")
+        loaded = self.store.load(self.settings, self.products)
+        self.assertEqual(loaded.vip_roles, self.products)
+
+
+if __name__ == "__main__":
+    unittest.main()
