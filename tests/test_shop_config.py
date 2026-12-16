@@ -56,6 +56,35 @@ class ShopConfigStoreTests(unittest.TestCase):
         loaded = self.store.load(self.settings, self.products)
         self.assertEqual(loaded.vip_roles["VIP Member"], self.products["VIP Member"])
 
+    def test_added_products_survive_reload(self):
+        config = self.store.load(self.settings, self.products)
+        config.vip_roles["Diamond VIP"] = (12.0, 723456789012345678)
+        self.store.save(config)
+        loaded = self.store.load(self.settings, self.products)
+        self.assertEqual(loaded.vip_roles, config.vip_roles)
+
+    def test_removed_products_stay_removed_after_reload(self):
+        config = ShopConfig(
+            paid_category_id=None,
+            seller_role_id=None,
+            log_channel_id=None,
+            vip_roles={"VIP Member": self.products["VIP Member"]},
+        )
+        self.store.save(config)
+        loaded = self.store.load(self.settings, self.products)
+        self.assertEqual(loaded.vip_roles, {"VIP Member": self.products["VIP Member"]})
+
+    def test_empty_catalogue_stays_empty_after_reload(self):
+        config = ShopConfig(
+            paid_category_id=None,
+            seller_role_id=None,
+            log_channel_id=None,
+            vip_roles={},
+        )
+        self.store.save(config)
+        loaded = self.store.load(self.settings, self.products)
+        self.assertEqual(loaded.vip_roles, {})
+
     def test_malformed_file_uses_defaults(self):
         self.store.path.parent.mkdir(parents=True, exist_ok=True)
         self.store.path.write_text("{not-json", encoding="utf-8")
