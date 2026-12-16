@@ -426,6 +426,7 @@ class ConfirmPurchaseView(View):
             ),
         }
         duration_days = SHOP_CONFIG.role_durations_days.get(self.role_name)
+        duration_days = SHOP_CONFIG.role_durations_days.get(self.role_name)
         metadata_topic = serialize_ticket_metadata(
             user_id=member.id,
             role_name=self.role_name,
@@ -454,7 +455,6 @@ class ConfirmPurchaseView(View):
                 EXPIRATION_STORE,
             )
             price = role_data[0]
-            duration_days = SHOP_CONFIG.role_durations_days.get(self.role_name)
             duration_label = (
                 "Permanent"
                 if duration_days is None
