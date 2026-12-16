@@ -119,11 +119,28 @@ class ShopConfigStoreTests(unittest.TestCase):
         loaded = self.store.load(self.settings, self.products)
         self.assertEqual(loaded.vip_roles, {})
 
-    def test_malformed_file_uses_defaults(self):
+    def test_malformed_file_fails_closed(self):
         self.store.path.parent.mkdir(parents=True, exist_ok=True)
         self.store.path.write_text("{not-json", encoding="utf-8")
-        loaded = self.store.load(self.settings, self.products)
-        self.assertEqual(loaded.vip_roles, self.products)
+        with self.assertRaisesRegex(RuntimeError, "is invalid"):
+            self.store.load(self.settings, self.products)
+
+    def test_invalid_duration_fails_closed(self):
+        self.store.path.parent.mkdir(parents=True, exist_ok=True)
+        self.store.path.write_text(
+            json.dumps({
+                "vip_roles": {
+                    "VIP Member": {
+                        "price": 4.0,
+                        "role_id": 223456789012345678,
+                        "duration_days": "forever",
+                    }
+                }
+            }),
+            encoding="utf-8",
+        )
+        with self.assertRaisesRegex(RuntimeError, "Invalid duration"):
+            self.store.load(self.settings, self.products)
 
 
 if __name__ == "__main__":
