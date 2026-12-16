@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import logging
-import math
 from decimal import Decimal, InvalidOperation
 from typing import Callable
 
@@ -16,6 +15,11 @@ from shop_config import ShopConfig, ShopConfigStore
 from ticket_metadata import parse_ticket_metadata
 
 logger = logging.getLogger(__name__)
+
+
+def product_label(name: str) -> str:
+    """Keep stable internal keys while presenting undecorated product names."""
+    return name.split("「")[-1].removesuffix("」")
 
 
 def pending_ticket_count(guild: discord.Guild, config: ShopConfig) -> int:
@@ -68,7 +72,7 @@ def build_admin_embed(
     for name, (price, role_id) in config.vip_roles.items():
         role = guild.get_role(role_id)
         role_label = role.mention if role is not None else f"Missing role ({role_id})"
-        product_lines.append(f"**{discord.utils.escape_markdown(name)}** · `{price:g}M` · {role_label}")
+        product_lines.append(f"**{discord.utils.escape_markdown(product_label(name))}** · `{price:g}M` · {role_label}")
     embed.add_field(name="VIP products", value="\n".join(product_lines) or "No products configured", inline=False)
     count = pending_ticket_count(guild, config)
     embed.add_field(name="Pending requests", value=str(count), inline=True)
@@ -84,7 +88,7 @@ def build_product_embed(
     price, role_id = config.vip_roles[product_name]
     role = guild.get_role(role_id)
     embed = discord.Embed(
-        title=product_name,
+        title=product_label(product_name),
         description="Change the listed price or select the Discord role granted after approval.",
         color=discord.Color.from_rgb(30, 32, 35),
     )
@@ -146,10 +150,17 @@ class AdminDashboardView(ManagedView):
         self.add_item(ClearAuditChannelButton(self))
         self.add_item(RefreshDashboardButton(self))
 
-    async def save_and_refresh(self, interaction: discord.Interaction, note: str) -> None:
+    async def save_and_refresh(
+        self,
+        interaction: discord.Interaction,
+        note: str,
+        rollback: Callable[[], None] | None = None,
+    ) -> None:
         try:
             self.store.save(self.config)
         except OSError:
+            if rollback is not None:
+                rollback()
             logger.exception("Could not save shop settings")
             await interaction.response.send_message(
                 "The change could not be saved. Check that the bot's data folder is writable "
@@ -189,8 +200,13 @@ class TicketCategorySelect(ChannelSelect):
                 ephemeral=True,
             )
             return
+        old_id = self.panel.config.paid_category_id
         self.panel.config.paid_category_id = selected.id
-        await self.panel.save_and_refresh(interaction, f"Ticket category set to {selected.mention}.")
+        await self.panel.save_and_refresh(
+            interaction,
+            f"Ticket category set to {selected.mention}.",
+            lambda: setattr(self.panel.config, "paid_category_id", old_id),
+        )
 
 
 class SellerRoleSelect(RoleSelect):
@@ -207,7 +223,7 @@ class SellerRoleSelect(RoleSelect):
             return
         role = self.values[0]
         product_role_ids = {role_id for _, role_id in self.panel.config.vip_roles.values()}
-        if role.is_default() or role.id in product_role_ids:
+        if role.is_default() or role.managed or role.id in product_role_ids:
             await interaction.response.send_message(
                 "Choose a staff role that is not @everyone or a purchasable VIP role.",
                 ephemeral=True,
@@ -222,8 +238,13 @@ class SellerRoleSelect(RoleSelect):
                 ephemeral=True,
             )
             return
+        old_id = self.panel.config.seller_role_id
         self.panel.config.seller_role_id = role.id
-        await self.panel.save_and_refresh(interaction, f"Seller role set to {role.mention}.")
+        await self.panel.save_and_refresh(
+            interaction,
+            f"Seller role set to {role.mention}.",
+            lambda: setattr(self.panel.config, "seller_role_id", old_id),
+        )
 
 
 class AuditChannelSelect(ChannelSelect):
@@ -238,9 +259,12 @@ class AuditChannelSelect(ChannelSelect):
 
     async def callback(self, interaction: discord.Interaction) -> None:
         selected = self.values[0]
+        old_id = self.panel.config.log_channel_id
         self.panel.config.log_channel_id = selected.id
         await self.panel.save_and_refresh(
-            interaction, f"Audit messages will be sent to {selected.mention}."
+            interaction,
+            f"Audit messages will be sent to {selected.mention}.",
+            lambda: setattr(self.panel.config, "log_channel_id", old_id),
         )
 
 
@@ -275,9 +299,12 @@ class ClearAuditChannelButton(Button):
         self.panel = panel
 
     async def callback(self, interaction: discord.Interaction) -> None:
+        old_id = self.panel.config.log_channel_id
         self.panel.config.log_channel_id = None
         await self.panel.save_and_refresh(
-            interaction, "The bot will use a text channel named #logs when available."
+            interaction,
+            "The bot will use a text channel named #logs when available.",
+            lambda: setattr(self.panel.config, "log_channel_id", old_id),
         )
 
 
@@ -312,7 +339,7 @@ class ProductPickerView(ManagedView):
         self.store = store
         options = [
             discord.SelectOption(
-                label=name[:100],
+                label=product_label(name)[:100],
                 description=f"{price:g}M credits",
                 value=name,
             )
@@ -376,7 +403,7 @@ class ProductRoleSelect(RoleSelect):
         if interaction.guild is None:
             return
         new_role = self.values[0]
-        if new_role.is_default():
+        if new_role.is_default() or new_role.managed:
             await interaction.response.send_message("@everyone cannot be a VIP product role.", ephemeral=True)
             return
         for other_name, (_, other_role_id) in self.editor.config.vip_roles.items():
