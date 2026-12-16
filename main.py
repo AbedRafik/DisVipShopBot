@@ -347,6 +347,18 @@ class ConfirmPurchaseView(View):
                 ephemeral=True,
             )
             return
+        if (
+            seller_role.is_default()
+            or seller_role.managed
+            or seller_role.id in {role_id for _, role_id in VIP_ROLES.values()}
+        ):
+            logger.error("Refusing to create a ticket with an invalid Seller role (%s)", seller_role.id)
+            await interaction.followup.send(
+                "The Seller role is configured incorrectly. A manager must choose a separate, "
+                "trusted staff role in /vipadmin. No ticket was created.",
+                ephemeral=True,
+            )
+            return
         if vip_role in member.roles:
             await interaction.followup.send("You already have this VIP role.", ephemeral=True)
             return
