@@ -1,6 +1,6 @@
 [project]
 name = "vip-shop-bot"
-version = "1.3.0"
+version = "1.4.0"
 description = "A Discord bot for purchasing paid VIP roles with private tickets and seller approval."
 authors = [{ name = "Rafik" }]
 readme = "README.md"
