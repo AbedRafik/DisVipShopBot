@@ -274,7 +274,7 @@ class VIPSelect(Select):
         embed = discord.Embed(
             title="Confirm Your VIP Purchase",
             description=(
-                f"**Role:** {role_name}\n"
+                f"**Role:** {role_name.split('「')[-1].removesuffix('」')}\n"
                 f"**Price:** `{price:g}M` credits\n\n"
                 "Confirm to create a private purchase ticket for the Seller team."
             ),
@@ -421,9 +421,9 @@ class ConfirmPurchaseView(View):
             embed = discord.Embed(
                 title="New VIP Purchase Request",
                 description=(
-                    f"👤 **Member:** {member.mention}\n"
-                    f"💎 **Requested role:** {self.role_name}\n"
-                    f"💰 **Price:** `{price:g}M` credits\n\n"
+                    f"**Member:** {member.mention}\n"
+                    f"**Requested role:** {self.role_name.split('「')[-1].removesuffix('」')}\n"
+                    f"**Price:** `{price:g}M` credits\n\n"
                     "The Seller team can approve or reject this request using the buttons below."
                 ),
                 color=discord.Color.gold(),
@@ -537,7 +537,7 @@ async def auto_cleanup_channels() -> None:
         if channel.created_at >= cutoff:
             continue
         try:
-            await channel.send("⏳ This purchase request has expired and will now be closed.")
+            await channel.send("This purchase request has expired and will now be closed.")
         except discord.HTTPException:
             logger.warning("Could not send expiry notice to ticket %s", channel.id)
         await delete_ticket_after(channel, 5, "VIP purchase ticket expired after 24 hours")
