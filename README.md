@@ -65,6 +65,12 @@ The bot does not require the privileged Message Content or Server Members intent
 
 Prices are displayed in credits (`M`) and are not processed as payments by this bot. Payment verification is handled by the server's staff outside this application.
 
+## Upgrading from an earlier version
+
+- Add `SELLER_ROLE_ID` to your deployment environment before restarting. It must be the ID of a trusted, non-default staff role, and it must not be one of the purchasable VIP roles.
+- Existing tickets created by older versions do not contain the new ticket metadata. They cannot be restored automatically by this version; finish them manually or close and recreate them before relying on restart recovery.
+- Check the VIP role IDs in `main.py` and replace them if you deploy the bot to a different Discord server.
+
 ## Development checks
 
 Run the standard-library tests with:
@@ -79,7 +85,7 @@ Run Ruff:
 ruff check .
 ```
 
-GitHub Actions runs syntax compilation, unit tests, and Ruff on Python 3.11, 3.12, and 3.13 for every push and pull request.
+GitHub Actions runs syntax compilation, unit tests, Ruff, and a dependency vulnerability audit on Python 3.11, 3.12, and 3.13 for every push and pull request.
 
 ## Important configuration note
 
