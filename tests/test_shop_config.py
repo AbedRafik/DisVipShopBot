@@ -77,8 +77,8 @@ class ShopConfigStoreTests(unittest.TestCase):
             }),
             encoding="utf-8",
         )
-        loaded = self.store.load(self.settings, self.products)
-        self.assertIsNone(loaded.role_durations_days["VIP Member"])
+        with self.assertRaisesRegex(RuntimeError, "Invalid duration"):
+            self.store.load(self.settings, self.products)
 
     def test_invalid_product_values_fall_back_to_defaults(self):
         self.store.path.parent.mkdir(parents=True, exist_ok=True)
