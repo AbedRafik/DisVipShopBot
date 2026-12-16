@@ -259,7 +259,7 @@
     <main>
       <section class="hero" aria-labelledby="page-title">
         <div>
-          <p class="eyebrow">DISCORD ROLE SHOP</p>
+          <p class="eyebrow">Discord role shop</p>
           <h1 id="page-title">VIP role requests, reviewed by your seller team</h1>
           <p class="hero-copy">
             Members choose a role and submit a private request. Trusted sellers review it
@@ -278,10 +278,10 @@
         <aside class="status-panel" aria-labelledby="service-title">
           <div class="panel-heading">
             <div>
-              <span class="panel-label">SERVICE STATUS</span>
+              <span class="panel-label">Service status</span>
               <h2 class="panel-title" id="service-title">Discord connection</h2>
             </div>
-            <span class="state-text" id="state-code">CHECKING</span>
+            <span class="state-text" id="state-code">Checking</span>
           </div>
           <div class="connection-row" id="service-status" data-state="checking" role="status" aria-live="polite">
             <span class="state-dot" aria-hidden="true"></span>
@@ -372,20 +372,20 @@
           statusPanel.dataset.state = "online";
           statusTitle.textContent = "Connected to Discord";
           statusDescription.textContent = "The bot is connected and ready to receive commands.";
-          stateCode.textContent = "ONLINE";
+          stateCode.textContent = "Online";
         } else {
           statusPanel.dataset.state = "offline";
           statusTitle.textContent = data.status === "starting" ? "Connecting to Discord" : "Disconnected from Discord";
           statusDescription.textContent = data.status === "starting"
             ? "The service is starting. Check again in a moment."
             : "The bot is not currently connected to the Discord gateway.";
-          stateCode.textContent = data.status === "starting" ? "STARTING" : "OFFLINE";
+          stateCode.textContent = data.status === "starting" ? "Starting" : "Offline";
         }
       } catch {
         statusPanel.dataset.state = "offline";
         statusTitle.textContent = "Status unavailable";
         statusDescription.textContent = "The health endpoint could not be reached.";
-        stateCode.textContent = "UNKNOWN";
+        stateCode.textContent = "Unknown";
       }
     }
 
