@@ -2,75 +2,54 @@
 <html lang="en" dir="ltr">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
-  <title>🚀 VIP Role Shop - VIP Shop</title>
-  <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@500;700&display=swap" rel="stylesheet">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#0f2027" />
+  <title>VIP Role Shop Status</title>
   <style>
-    * {
-      margin: 0;
-      padding: 0;
-      box-sizing: border-box;
-      font-family: 'Cairo', sans-serif;
-    }
-
+    :root { color-scheme: dark; font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+    * { box-sizing: border-box; }
     body {
-      background: linear-gradient(to bottom, #0f2027, #203a43, #2c5364);
-      color: #fff;
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      justify-content: center;
-      height: 100vh;
-      text-align: center;
-      animation: fadeIn 1.5s ease-in-out;
+      min-height: 100vh; margin: 0; padding: 2rem;
+      display: grid; place-items: center; text-align: center; color: #fff;
+      background: linear-gradient(145deg, #0f2027, #203a43 58%, #2c5364);
     }
-
-    h1 {
-      font-size: 3rem;
-      margin-bottom: 0.5em;
-      background: linear-gradient(90deg, #FFD700, #FF8C00);
-      -webkit-background-clip: text;
-      -webkit-text-fill-color: transparent;
-    }
-
-    p {
-      font-size: 1.25rem;
-      max-width: 600px;
-      margin-bottom: 2em;
-    }
-
-    .status {
-      padding: 10px 20px;
-      background: #1abc9c;
-      border-radius: 8px;
-      font-weight: bold;
-      animation: pulse 2s infinite;
-      box-shadow: 0 0 10px #1abc9c;
-    }
-
-    @keyframes pulse {
-      0% { box-shadow: 0 0 10px #1abc9c; }
-      50% { box-shadow: 0 0 20px #1abc9c; }
-      100% { box-shadow: 0 0 10px #1abc9c; }
-    }
-
-    @keyframes fadeIn {
-      from { opacity: 0; transform: translateY(30px); }
-      to { opacity: 1; transform: translateY(0); }
-    }
-
-    footer {
-      position: absolute;
-      bottom: 10px;
-      font-size: 0.9rem;
-      color: #ccc;
-    }
+    main { width: min(100%, 42rem); }
+    h1 { margin: 0 0 1rem; font-size: clamp(2rem, 7vw, 3.5rem); color: #ffd700; }
+    p { margin: 0 auto 1.5rem; max-width: 38rem; line-height: 1.7; color: #e6edf0; }
+    .status { display: inline-flex; gap: .6rem; align-items: center; padding: .8rem 1.2rem; border-radius: .7rem; background: #244b4a; font-weight: 700; }
+    .dot { width: .65rem; height: .65rem; border-radius: 50%; background: #f0ad4e; }
+    .status[data-state="online"] .dot { background: #2ecc71; }
+    .status[data-state="offline"] .dot { background: #e74c3c; }
+    footer { position: fixed; bottom: 1rem; color: #c5d0d5; font-size: .85rem; }
   </style>
 </head>
 <body>
-  <h1>🌟 The Ultimate VIP Shop</h1>
-  <p>This bot is online and ready to serve your Discord server!</p>
-  <div class="status">✅ Online • Available 24/7</div>
-  <footer>© 2025 Rafik Dev | Discord VIP Shop</footer>
+  <main>
+    <h1>VIP Role Shop</h1>
+    <p>The Discord VIP shop service. Open Discord and use <strong>/vipshop</strong> to browse available roles and submit a private purchase request.</p>
+    <div class="status" id="service-status" data-state="starting" role="status" aria-live="polite">
+      <span class="dot" aria-hidden="true"></span>
+      <span id="status-label">Checking service status…</span>
+    </div>
+  </main>
+  <footer>© 2026 Rafik Dev | DisVipShopBot</footer>
+  <script>
+    async function refreshStatus() {
+      const status = document.getElementById("service-status");
+      const label = document.getElementById("status-label");
+      try {
+        const response = await fetch("/health", { cache: "no-store" });
+        const data = await response.json();
+        const state = data.discord_connected ? "online" : "offline";
+        status.dataset.state = state;
+        label.textContent = data.discord_connected ? "Discord bot connected" : "Bot is starting or disconnected";
+      } catch {
+        status.dataset.state = "offline";
+        label.textContent = "Status is temporarily unavailable";
+      }
+    }
+    refreshStatus();
+    window.setInterval(refreshStatus, 15000);
+  </script>
 </body>
 </html>
