@@ -64,22 +64,17 @@ class ShopConfigStore:
             if not isinstance(payload, dict):
                 raise ValueError("The settings file must contain a JSON object")
         except json.JSONDecodeError as exc:
-            logger.warning(
-                "Shop settings file %s is invalid (%s); environment defaults will be used",
-                self.path,
-                exc,
-            )
-            return config
-        except OSError:
-            logger.exception("Could not read shop settings; environment defaults will be used")
-            return config
+            raise RuntimeError(
+                f"Shop settings file {self.path} is invalid. Restore or repair it before starting the bot."
+            ) from exc
+        except OSError as exc:
+            raise RuntimeError(
+                f"Shop settings file {self.path} could not be read. Check the persistent data directory."
+            ) from exc
         except ValueError as exc:
-            logger.warning(
-                "Shop settings file %s has invalid data (%s); environment defaults will be used",
-                self.path,
-                exc,
-            )
-            return config
+            raise RuntimeError(
+                f"Shop settings file {self.path} has an invalid structure. Restore or repair it before starting the bot."
+            ) from exc
 
         for key in ("paid_category_id", "seller_role_id", "log_channel_id"):
             if key in payload:
@@ -130,10 +125,10 @@ class ShopConfigStore:
                     or not isinstance(duration, int)
                     or not 1 <= duration <= 36500
                 ):
-                    logger.warning(
-                        "Invalid duration for shop product %r; using permanent access", name
+                    raise RuntimeError(
+                        f"Invalid duration for shop product {name!r}. "
+                        "Refusing to interpret a broken duration as permanent access."
                     )
-                    duration = None
 
                 catalogue[name] = (price, role_id)
                 role_durations[name] = duration
