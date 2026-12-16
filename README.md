@@ -1,92 +1,88 @@
 # DisVipShopBot
 
-A Discord bot for selling VIP roles through private purchase tickets and seller approval.
+A Discord VIP role shop with private purchase tickets and seller approval. Server managers configure the shop from Discord; they do not need to edit Python files or look up Discord IDs.
 
-## Features
+## What the bot does
 
-- `/vipshop` displays the configured VIP role catalogue.
-- Members select a role and confirm the displayed price before a private ticket is created.
-- Only members with the configured Seller role can approve or reject a ticket.
-- Ticket actions are recorded in the configured log channel (or a channel named `logs`).
+- `/vipshop` lets members browse the available VIP roles and request a purchase.
+- `/vipadmin` gives server managers a private control panel for shop settings and products.
+- Sellers approve or reject private purchase requests. Approval assigns the selected Discord role.
 - Pending ticket controls are restored after a bot restart.
-- Pending purchase tickets expire after 24 hours; completed tickets are removed automatically.
-- A small status page is served by Waitress, with `/health` reporting Discord gateway readiness.
+- Incomplete requests expire after 24 hours; processed tickets are removed automatically.
+- The public status page reports whether the bot is connected to Discord.
 
-## Requirements
+## First-time setup
 
-- Python 3.11 or newer.
-- A Discord application and bot created in the [Discord Developer Portal](https://discord.com/developers/applications).
-- The bot invited to your server with permission to manage roles and channels, view channels, and send messages.
-- The bot's highest role must be above every VIP role it assigns.
-
-## Setup
-
-1. Clone the repository and create a virtual environment.
-2. Install the project dependencies:
+1. Create a Discord application and bot in the [Discord Developer Portal](https://discord.com/developers/applications).
+2. Invite the bot to your server with `Manage Roles`, `Manage Channels`, `View Channels`, and `Send Messages` permissions. The bot's highest role must sit above the VIP roles it will grant.
+3. Install Python 3.11 or newer, clone this repository, and install the dependencies:
 
    ```bash
    python -m pip install -r requirements.txt
    ```
 
-   The dependency ranges are maintained in `requirements.txt` and `pyproject.toml`. Resolve dependencies during installation. The previous `uv.lock` pinned vulnerable transitive releases and has intentionally been removed; generate a fresh lockfile in your own environment if you use uv.
-3. Copy `.env.example` to `.env` and replace every `YOUR_...` placeholder with the correct values.
-4. Start the bot:
+4. Copy `.env.example` to `.env`. Fill in only `DISCORD_TOKEN` and `GUILD_ID` to get started. The token must remain private.
+5. Run the bot:
 
    ```bash
    python main.py
    ```
 
-### Environment variables
+6. In your Discord server, a manager with the **Manage Server** permission runs `/vipadmin` and chooses:
+   - the category where private purchase tickets are created
+   - the trusted Seller role that can view and process tickets
+   - the audit-log channel (optional)
+   - the Discord role and price for each VIP product
 
-| Variable | Required | Description |
+   The panel saves changes automatically. No Discord IDs need to be copied by hand.
+
+7. Members can then run `/vipshop` to make a purchase request.
+
+## Admin panel
+
+`/vipadmin` is visible to server managers and responds privately. It lets managers choose channels and roles from Discord's own pickers, edit product prices in a small form, and change the role granted by each product.
+
+To avoid losing access to open requests, the panel blocks changes to the ticket category or Seller role while tickets are pending. It also prevents changing a product's Discord role while that product has pending requests. Complete or reject those requests first, then make the change.
+
+Settings are saved to `DATA_DIR/shop_config.json` (defaults to `data/shop_config.json`). On a VPS, keep this folder between deployments. On Docker or a hosting platform with an ephemeral filesystem, mount a persistent volume and set `DATA_DIR` to that mount path. Without persistent storage, admin changes may be lost when the host replaces the container.
+
+## Environment variables
+
+| Variable | Required | Purpose |
 |---|---|---|
-| `DISCORD_TOKEN` | Yes | Bot token from the Developer Portal. Keep it secret. |
-| `GUILD_ID` | Yes | ID of the Discord server where the shop command is registered. |
-| `PAID_VIP_CATEGORY_ID` | Yes | Category where private purchase tickets are created. |
-| `SELLER_ROLE_ID` | Yes | Role allowed to view and process purchase tickets. |
-| `LOG_CHANNEL_ID` | No | Audit-log text-channel ID. If omitted, the bot looks for a text channel named `logs`. |
-| `PORT` | No | Status-page port; defaults to `8080`. |
+| `DISCORD_TOKEN` | Yes | Discord bot token |
+| `GUILD_ID` | Yes | Server where slash commands are registered |
+| `PAID_VIP_CATEGORY_ID` | No | Optional initial ticket category; can be set with `/vipadmin` |
+| `SELLER_ROLE_ID` | No | Optional initial Seller role; can be set with `/vipadmin` |
+| `LOG_CHANNEL_ID` | No | Optional initial audit-log channel; can be set with `/vipadmin` |
+| `DATA_DIR` | No | Persistent settings directory; defaults to `data` |
+| `PORT` | No | Status page port; defaults to `8080` |
 
-Never commit `.env` or paste your bot token into issues, screenshots, or chat messages. If a token is exposed, reset it in the Developer Portal immediately.
+Never commit `.env` or paste the bot token into issues, screenshots, or chat messages. If a token is exposed, reset it in the Developer Portal immediately.
 
-## Discord permissions
+## Permissions and payment handling
 
-The bot needs `Manage Roles` and `Manage Channels` at server level. It also needs permission to view and send messages in the ticket category. Put the bot's highest role above all VIP roles. The Seller role should be assigned only to trusted staff; members with this role can view customer purchase tickets and approve or reject them.
+The bot needs the `Manage Roles` and `Manage Channels` permissions. Its highest role must be above all VIP roles. The Seller role should be restricted to trusted staff because members with this role can read purchase requests and approve or reject them. Server administrators can already see private channels through Discord's administrator permission.
 
-The bot does not require the privileged Message Content or Server Members intents. The `/vipshop` command is registered to the configured server.
+The bot does not process payments. Prices are displayed in credits (`M`); sellers must verify payment outside this bot before approving a request. Do not treat an approval as proof of payment unless your staff has checked it.
 
-## Purchase flow
+## Updating an existing installation
 
-1. A member runs `/vipshop` and selects a VIP role.
-2. The bot shows the selected role and price in a private confirmation message.
-3. After confirmation, the bot creates a private ticket visible to the requesting member, the Seller role, and the bot.
-4. A seller approves or rejects the request. Approval assigns the configured Discord role.
-5. The ticket is closed automatically after processing or after 24 hours without a decision.
-
-Prices are displayed in credits (`M`) and are not processed as payments by this bot. Payment verification is handled by the server's staff outside this application.
-
-## Upgrading from an earlier version
-
-- Add `SELLER_ROLE_ID` to your deployment environment before restarting. It must be the ID of a trusted, non-default staff role, and it must not be one of the purchasable VIP roles.
-- Existing tickets created by older versions do not contain the new ticket metadata. They cannot be restored automatically by this version; finish them manually or close and recreate them before relying on restart recovery.
-- Check the VIP role IDs in `main.py` and replace them if you deploy the bot to a different Discord server.
+- Upgrade the dependencies with `python -m pip install -r requirements.txt`.
+- Add `DATA_DIR` if your host uses a persistent volume.
+- Existing tickets created before ticket metadata was introduced cannot be restored automatically. Complete them manually or close and recreate them.
+- Review the VIP product role IDs in `/vipadmin` before opening the shop to members, especially when deploying to a different server.
 
 ## Development checks
 
-Run the standard-library tests with:
-
 ```bash
+python -m compileall -q .
 python -m unittest discover -s tests -v
-```
-
-Run Ruff:
-
-```bash
 ruff check .
 ```
 
-GitHub Actions runs syntax compilation, unit tests, Ruff, and a dependency vulnerability audit on Python 3.11, 3.12, and 3.13 for every push and pull request.
+GitHub Actions runs syntax compilation, unit tests, Ruff, and `pip-audit` across Python 3.11, 3.12, and 3.13 on every push and pull request.
 
-## Important configuration note
+## Design credit
 
-The VIP product catalogue (prices and role IDs) is currently defined in `main.py`. Update those values there when changing products. Do not change the `SELLER_ROLE_ID` environment variable to a public or untrusted role.
+The visual and interaction polish follows the principles of [unslop by Damir Sokolovsky](https://github.com/heydamir/unslop), licensed under CC BY 4.0.
