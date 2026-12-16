@@ -8,7 +8,7 @@ from typing import Callable
 
 import discord
 from discord import app_commands
-from discord.ui import Button, ChannelSelect, Modal, RoleSelect, Select, TextInput, View
+from discord.ui import Button, ChannelSelect, Modal, RoleSelect, Select, TextInput, UserSelect, View
 
 from config import Settings
 from shop_config import ShopConfig, ShopConfigStore
@@ -149,6 +149,7 @@ class AdminDashboardView(ManagedView):
         self.add_item(ManageProductsButton(self))
         self.add_item(ClearAuditChannelButton(self))
         self.add_item(RefreshDashboardButton(self))
+        self.add_item(ManageMemberRolesButton(self))
 
     async def save_and_refresh(
         self,
@@ -351,13 +352,23 @@ class ProductPickerView(ManagedView):
             )
             for name, (price, _) in config.vip_roles.items()
         ][:25]
-        self.add_item(ProductSelect(self, options))
+        if options:
+            self.add_item(ProductSelect(self, options))
+        self.add_item(AddProductButton(self))
+        if options:
+            self.add_item(RemoveProductButton(self))
 
 
 class ProductSelect(Select):
     def __init__(self, panel: ProductPickerView, options: list[discord.SelectOption]) -> None:
         self.panel = panel
-        super().__init__(placeholder="Select a VIP product", options=options, min_values=1, max_values=1)
+        super().__init__(
+            placeholder="Select a VIP product",
+            options=options,
+            min_values=1,
+            max_values=1,
+            row=0,
+        )
 
     async def callback(self, interaction: discord.Interaction) -> None:
         product_name = self.values[0]
