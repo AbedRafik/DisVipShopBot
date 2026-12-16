@@ -7,7 +7,7 @@ import logging
 import math
 import os
 import tempfile
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Mapping
 
@@ -30,6 +30,7 @@ class ShopConfig:
     seller_role_id: int | None
     log_channel_id: int | None
     vip_roles: dict[str, tuple[float, int]]
+    role_durations_days: dict[str, int | None] = field(default_factory=dict)
 
 
 class ShopConfigStore:
@@ -40,13 +41,20 @@ class ShopConfigStore:
         self.path = self.data_dir / "shop_config.json"
 
     def load(
-        self, settings: Settings, default_vip_roles: Mapping[str, tuple[float, int]]
+        self,
+        settings: Settings,
+        default_vip_roles: Mapping[str, tuple[float, int]],
+        default_role_durations_days: Mapping[str, int | None] | None = None,
     ) -> ShopConfig:
+        default_durations = dict(default_role_durations_days or {})
         config = ShopConfig(
             paid_category_id=settings.paid_category_id,
             seller_role_id=settings.seller_role_id,
             log_channel_id=settings.log_channel_id,
             vip_roles=dict(default_vip_roles),
+            role_durations_days={
+                name: default_durations.get(name) for name in default_vip_roles
+            },
         )
         if not self.path.exists():
             return config
@@ -84,6 +92,7 @@ class ShopConfigStore:
             # and products added through Discord must survive a restart.
             defaults = dict(default_vip_roles)
             catalogue: dict[str, tuple[float, int]] = {}
+            role_durations: dict[str, int | None] = {}
             used_role_ids: set[int] = set()
 
             for name, record in saved_products.items():
@@ -115,13 +124,26 @@ class ShopConfigStore:
                     logger.warning("Skipping shop product %r with an invalid or duplicate role", name)
                     continue
 
+                duration = record.get("duration_days", default_durations.get(name))
+                if duration is not None and (
+                    isinstance(duration, bool)
+                    or not isinstance(duration, int)
+                    or not 1 <= duration <= 36500
+                ):
+                    logger.warning(
+                        "Invalid duration for shop product %r; using permanent access", name
+                    )
+                    duration = None
+
                 catalogue[name] = (price, role_id)
+                role_durations[name] = duration
                 used_role_ids.add(role_id)
 
             if len(catalogue) > 25:
                 logger.warning("Shop catalogue exceeds Discord's 25-option limit; extra products were skipped")
                 catalogue = dict(list(catalogue.items())[:25])
             config.vip_roles = catalogue
+            config.role_durations_days = role_durations
         return config
 
     def save(self, config: ShopConfig) -> None:
@@ -130,7 +152,11 @@ class ShopConfigStore:
             "seller_role_id": config.seller_role_id,
             "log_channel_id": config.log_channel_id,
             "vip_roles": {
-                name: {"price": price, "role_id": role_id}
+                name: {
+                    "price": price,
+                    "role_id": role_id,
+                    "duration_days": config.role_durations_days.get(name),
+                }
                 for name, (price, role_id) in config.vip_roles.items()
             },
         }
