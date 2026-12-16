@@ -590,6 +590,323 @@ class ProductPriceModal(Modal, title="Edit VIP product price"):
         )
 
 
+
+async def send_admin_audit(guild: discord.Guild, config: ShopConfig, message: str) -> None:
+    channel = guild.get_channel(config.log_channel_id) if config.log_channel_id else None
+    if channel is None and config.log_channel_id is None:
+        channel = discord.utils.get(guild.text_channels, name="logs")
+    if not isinstance(channel, discord.TextChannel):
+        logger.info("VIP shop administrator action: %s", message)
+        return
+    try:
+        await channel.send(message, allowed_mentions=discord.AllowedMentions.none())
+    except discord.HTTPException:
+        logger.exception("Could not write an administrator action to the audit channel")
+
+
+def build_member_role_embed(
+    guild: discord.Guild, config: ShopConfig, member_id: int | None,
+    product_name: str | None, note: str | None = None,
+) -> discord.Embed:
+    member = guild.get_member(member_id) if member_id else None
+    product = config.vip_roles.get(product_name) if product_name else None
+    role = guild.get_role(product[1]) if product else None
+    embed = discord.Embed(
+        title="Member VIP roles",
+        description="Select a member and a VIP product, then choose whether to grant or remove its role.",
+        color=discord.Color.from_rgb(30, 32, 35),
+    )
+    embed.add_field(name="Member", value=member.mention if member else "Not selected", inline=True)
+    embed.add_field(
+        name="VIP product",
+        value=product_label(product_name) if product_name else "Not selected",
+        inline=True,
+    )
+    embed.add_field(name="Discord role", value=role.mention if role else "Select a product", inline=False)
+    if note:
+        embed.description = f"{note}\\n\\n{embed.description}"
+    return embed
+
+
+class ManageMemberRolesButton(Button):
+    def __init__(self, panel: AdminDashboardView) -> None:
+        super().__init__(
+            label="Manage member roles",
+            style=discord.ButtonStyle.secondary,
+            custom_id="disvip:admin:manage-member-roles",
+            row=4,
+        )
+        self.panel = panel
+
+    async def callback(self, interaction: discord.Interaction) -> None:
+        if not self.panel.config.vip_roles:
+            await interaction.response.send_message(
+                "Add a VIP product first, then member role management will be available.",
+                ephemeral=True,
+            )
+            return
+        view = MemberRoleAdminView(self.panel.owner_id, self.panel.config)
+        await interaction.response.send_message(
+            embed=build_member_role_embed(interaction.guild, self.panel.config, None, None),
+            view=view,
+            ephemeral=True,
+        )
+
+
+class MemberRoleAdminView(ManagedView):
+    def __init__(self, owner_id: int, config: ShopConfig) -> None:
+        super().__init__(owner_id)
+        self.config = config
+        self.member_id: int | None = None
+        self.product_name: str | None = None
+        self.add_item(MemberRoleUserSelect(self))
+        self.add_item(MemberRoleProductSelect(self))
+        self.add_item(GrantMemberVipRoleButton(self))
+        self.add_item(RemoveMemberVipRoleButton(self))
+
+
+class MemberRoleUserSelect(UserSelect):
+    def __init__(self, panel: MemberRoleAdminView) -> None:
+        self.panel = panel
+        super().__init__(placeholder="Choose a member", min_values=1, max_values=1, row=0)
+
+    async def callback(self, interaction: discord.Interaction) -> None:
+        selected = self.values[0]
+        if not isinstance(selected, discord.Member) or selected.bot:
+            await interaction.response.send_message(
+                "Choose a human member of this server.", ephemeral=True
+            )
+            return
+        self.panel.member_id = selected.id
+        await interaction.response.edit_message(
+            embed=build_member_role_embed(
+                interaction.guild, self.panel.config,
+                self.panel.member_id, self.panel.product_name,
+            ),
+            view=self.panel,
+        )
+
+
+class MemberRoleProductSelect(Select):
+    def __init__(self, panel: MemberRoleAdminView) -> None:
+        self.panel = panel
+        options = [
+            discord.SelectOption(
+                label=product_label(name)[:100],
+                description=f"{price:g}M credits",
+                value=name,
+            )
+            for name, (price, _) in panel.config.vip_roles.items()
+        ][:25]
+        super().__init__(
+            placeholder="Choose a VIP product",
+            options=options,
+            min_values=1,
+            max_values=1,
+            row=1,
+        )
+
+    async def callback(self, interaction: discord.Interaction) -> None:
+        self.panel.product_name = self.values[0]
+        await interaction.response.edit_message(
+            embed=build_member_role_embed(
+                interaction.guild, self.panel.config,
+                self.panel.member_id, self.panel.product_name,
+            ),
+            view=self.panel,
+        )
+
+
+async def resolve_member_and_vip_role(
+    guild: discord.Guild, config: ShopConfig, member_id: int,
+    product_name: str, expected_role_id: int | None = None,
+) -> tuple[discord.Member | None, discord.Role | None, str | None]:
+    member = guild.get_member(member_id)
+    if member is None:
+        try:
+            member = await guild.fetch_member(member_id)
+        except discord.NotFound:
+            return None, None, "That member is no longer in this server."
+        except discord.HTTPException:
+            logger.exception("Could not fetch member %s for a VIP role change", member_id)
+            return None, None, "Discord could not load that member. Please try again."
+    product = config.vip_roles.get(product_name)
+    if product is None:
+        return member, None, "This VIP product no longer exists in the shop."
+    if expected_role_id is not None and product[1] != expected_role_id:
+        return member, None, "The product's role changed. Reopen the member role panel."
+    role = guild.get_role(product[1])
+    if role is None:
+        return member, None, "The Discord role for this product no longer exists."
+    if role.is_default() or role.managed or role.id == config.seller_role_id:
+        return member, None, "This product points to a role that cannot be managed as VIP."
+    if not role.is_assignable():
+        return member, None, (
+            "The bot cannot manage this role. Give it Manage Roles permission and move "
+            "its highest role above the VIP role."
+        )
+    return member, role, None
+
+
+class GrantMemberVipRoleButton(Button):
+    def __init__(self, panel: MemberRoleAdminView) -> None:
+        super().__init__(
+            label="Grant VIP role",
+            style=discord.ButtonStyle.primary,
+            custom_id="disvip:admin:grant-member-role",
+            row=2,
+        )
+        self.panel = panel
+
+    async def callback(self, interaction: discord.Interaction) -> None:
+        if self.panel.member_id is None or self.panel.product_name is None:
+            await interaction.response.send_message(
+                "Select both a member and a VIP product first.", ephemeral=True
+            )
+            return
+        member, role, error = await resolve_member_and_vip_role(
+            interaction.guild, self.panel.config,
+            self.panel.member_id, self.panel.product_name,
+        )
+        if error or member is None or role is None:
+            await interaction.response.send_message(error or "Member or role not found.", ephemeral=True)
+            return
+        if role in member.roles:
+            await interaction.response.send_message(
+                f"{member.mention} already has {role.mention}.", ephemeral=True
+            )
+            return
+        try:
+            await member.add_roles(
+                role, reason=f"VIP role granted through /vipadmin by {interaction.user}"
+            )
+        except discord.Forbidden:
+            await interaction.response.send_message(
+                "Discord denied this role change. Check the bot's Manage Roles permission and role hierarchy.",
+                ephemeral=True,
+            )
+            return
+        except discord.HTTPException:
+            logger.exception("Could not grant VIP role %s to member %s", role.id, member.id)
+            await interaction.response.send_message(
+                "Discord could not grant the role. Please try again.", ephemeral=True
+            )
+            return
+        await send_admin_audit(
+            interaction.guild, self.panel.config,
+            f"VIP role {product_label(self.panel.product_name)} granted to {member} ({member.id}) by {interaction.user}.",
+        )
+        await interaction.response.edit_message(
+            embed=build_member_role_embed(
+                interaction.guild, self.panel.config,
+                self.panel.member_id, self.panel.product_name,
+                f"{role.mention} was granted to {member.mention}.",
+            ),
+            view=self.panel,
+        )
+
+
+class RemoveMemberVipRoleButton(Button):
+    def __init__(self, panel: MemberRoleAdminView) -> None:
+        super().__init__(
+            label="Remove VIP role",
+            style=discord.ButtonStyle.danger,
+            custom_id="disvip:admin:remove-member-role",
+            row=2,
+        )
+        self.panel = panel
+
+    async def callback(self, interaction: discord.Interaction) -> None:
+        if self.panel.member_id is None or self.panel.product_name is None:
+            await interaction.response.send_message(
+                "Select both a member and a VIP product first.", ephemeral=True
+            )
+            return
+        member, role, error = await resolve_member_and_vip_role(
+            interaction.guild, self.panel.config,
+            self.panel.member_id, self.panel.product_name,
+        )
+        if error or member is None or role is None:
+            await interaction.response.send_message(error or "Member or role not found.", ephemeral=True)
+            return
+        if role not in member.roles:
+            await interaction.response.send_message(
+                f"{member.mention} does not have {role.mention}.", ephemeral=True
+            )
+            return
+        view = ConfirmMemberVipRoleRemovalView(
+            self.panel.owner_id, self.panel.config,
+            member.id, self.panel.product_name, role.id,
+        )
+        await interaction.response.send_message(
+            f"Remove {role.mention} from {member.mention}? This does not refund a purchase or alter old tickets.",
+            view=view,
+            ephemeral=True,
+        )
+
+
+class ConfirmMemberVipRoleRemovalView(ManagedView):
+    def __init__(
+        self, owner_id: int, config: ShopConfig, member_id: int,
+        product_name: str, role_id: int,
+    ) -> None:
+        super().__init__(owner_id, timeout=180)
+        self.config = config
+        self.member_id = member_id
+        self.product_name = product_name
+        self.role_id = role_id
+
+    @discord.ui.button(
+        label="Confirm removal",
+        style=discord.ButtonStyle.danger,
+        custom_id="disvip:admin:confirm-member-role-removal",
+        row=0,
+    )
+    async def confirm(self, interaction: discord.Interaction, button: Button) -> None:
+        member, role, error = await resolve_member_and_vip_role(
+            interaction.guild, self.config, self.member_id,
+            self.product_name, self.role_id,
+        )
+        if error or member is None or role is None:
+            await interaction.response.send_message(error or "Member or role not found.", ephemeral=True)
+            return
+        if role not in member.roles:
+            await interaction.response.edit_message(
+                content=f"{member.mention} no longer has {role.mention}.", view=None
+            )
+            return
+        try:
+            await member.remove_roles(
+                role, reason=f"VIP role removed through /vipadmin by {interaction.user}"
+            )
+        except discord.Forbidden:
+            await interaction.response.send_message(
+                "Discord denied this role change. Check the bot's Manage Roles permission and role hierarchy.",
+                ephemeral=True,
+            )
+            return
+        except discord.HTTPException:
+            logger.exception("Could not remove VIP role %s from member %s", role.id, member.id)
+            await interaction.response.send_message("Discord could not remove the role. Try again.", ephemeral=True)
+            return
+        await send_admin_audit(
+            interaction.guild, self.config,
+            f"VIP role {product_label(self.product_name)} removed from {member} ({member.id}) by {interaction.user}.",
+        )
+        await interaction.response.edit_message(
+            content=f"Removed {role.mention} from {member.mention}.", view=None
+        )
+
+    @discord.ui.button(
+        label="Cancel",
+        style=discord.ButtonStyle.secondary,
+        custom_id="disvip:admin:cancel-member-role-removal",
+        row=0,
+    )
+    async def cancel(self, interaction: discord.Interaction, button: Button) -> None:
+        await interaction.response.edit_message(content="Role removal cancelled.", view=None)
+
+
 def register_admin_command(
     tree: app_commands.CommandTree,
     settings: Settings,
