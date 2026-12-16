@@ -37,6 +37,20 @@ class DiscordViewSmokeTests(unittest.TestCase):
                 ["disvip:ticket:approve", "disvip:ticket:reject"],
             )
 
+            from admin_panel import AdminDashboardView
+            admin_view = AdminDashboardView(
+                owner_id=123456789012345678,
+                settings=main.SETTINGS,
+                config=main.SHOP_CONFIG,
+                store=main.CONFIG_STORE,
+            )
+            self.assertEqual(len(admin_view.children), 6)
+            self.assertEqual(
+                [item.row for item in admin_view.children],
+                [0, 1, 2, 3, 3, 3],
+            )
+            self.assertIn("vipadmin", [command.name for command in main.bot.tree.get_commands()])
+
 
 if __name__ == "__main__":
     unittest.main()
