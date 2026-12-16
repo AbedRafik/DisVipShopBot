@@ -1,55 +1,396 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en" dir="ltr">
 <head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <meta name="theme-color" content="#0f2027" />
-  <title>VIP Role Shop Status</title>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#141415">
+  <meta name="description" content="DisVipShopBot manages Discord VIP role requests through private tickets and seller approval.">
+  <title>DisVipShopBot — VIP role shop</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
   <style>
-    :root { color-scheme: dark; font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
-    * { box-sizing: border-box; }
-    body {
-      min-height: 100vh; margin: 0; padding: 2rem;
-      display: grid; place-items: center; text-align: center; color: #fff;
-      background: linear-gradient(145deg, #0f2027, #203a43 58%, #2c5364);
+    :root {
+      color-scheme: dark;
+      --page: #141415;
+      --surface: #19191b;
+      --raised: #232325;
+      --border: rgba(237, 237, 237, .09);
+      --text: #ededed;
+      --secondary: #a1a1a6;
+      --muted: #85858b;
+      --accent: #c99e56;
+      --accent-ink: #17130b;
+      --positive: #4cc38a;
+      --negative: #e5484d;
+      --font: "DM Sans", ui-sans-serif, system-ui, sans-serif;
+      --mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
+      font-family: var(--font);
+      font-synthesis: none;
+      text-rendering: optimizeLegibility;
+      -webkit-font-smoothing: antialiased;
     }
-    main { width: min(100%, 42rem); }
-    h1 { margin: 0 0 1rem; font-size: clamp(2rem, 7vw, 3.5rem); color: #ffd700; }
-    p { margin: 0 auto 1.5rem; max-width: 38rem; line-height: 1.7; color: #e6edf0; }
-    .status { display: inline-flex; gap: .6rem; align-items: center; padding: .8rem 1.2rem; border-radius: .7rem; background: #244b4a; font-weight: 700; }
-    .dot { width: .65rem; height: .65rem; border-radius: 50%; background: #f0ad4e; }
-    .status[data-state="online"] .dot { background: #2ecc71; }
-    .status[data-state="offline"] .dot { background: #e74c3c; }
-    footer { position: fixed; bottom: 1rem; color: #c5d0d5; font-size: .85rem; }
+
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; background: var(--page); }
+    body {
+      min-width: 320px;
+      min-height: 100vh;
+      margin: 0;
+      background: var(--page);
+      color: var(--text);
+      font-family: var(--font);
+      font-size: 15px;
+      line-height: 1.6;
+    }
+    a { color: inherit; text-decoration: none; }
+    a:focus-visible, button:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 4px;
+    }
+    .shell { width: min(1200px, calc(100% - 64px)); margin-inline: auto; }
+    .site-header {
+      min-height: 72px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 24px;
+      border-bottom: 1px solid var(--border);
+    }
+    .brand { display: inline-flex; align-items: center; gap: 12px; font-size: 16px; font-weight: 600; }
+    .brand-mark {
+      width: 32px;
+      height: 32px;
+      display: grid;
+      place-items: center;
+      border: 1px solid rgba(201, 158, 86, .45);
+      border-radius: 8px;
+      color: var(--accent);
+      font-family: var(--mono);
+      font-size: 11px;
+      font-weight: 500;
+    }
+    .header-nav { display: flex; align-items: center; gap: 28px; color: var(--secondary); font-size: 14px; }
+    .header-nav a { transition: color 160ms cubic-bezier(.22, 1, .36, 1); }
+    .header-nav a:hover { color: var(--text); }
+
+    .hero {
+      min-height: 520px;
+      display: grid;
+      grid-template-columns: minmax(0, 1.12fr) minmax(340px, .88fr);
+      align-items: center;
+      gap: 64px;
+      padding-block: 72px 80px;
+    }
+    .eyebrow {
+      margin: 0 0 20px;
+      color: var(--accent);
+      font-family: var(--mono);
+      font-size: 12px;
+      font-weight: 400;
+    }
+    h1 {
+      max-width: 680px;
+      margin: 0;
+      font-size: clamp(38px, 5.2vw, 64px);
+      font-weight: 500;
+      letter-spacing: -.025em;
+      line-height: 1.08;
+    }
+    .hero-copy {
+      max-width: 560px;
+      margin: 24px 0 0;
+      color: var(--secondary);
+      font-size: 18px;
+      line-height: 1.65;
+    }
+    .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-top: 32px; }
+    .button {
+      min-height: 44px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      padding: 0 18px;
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      font-size: 14px;
+      font-weight: 500;
+      transition: color 160ms cubic-bezier(.22, 1, .36, 1), background-color 160ms cubic-bezier(.22, 1, .36, 1), border-color 160ms cubic-bezier(.22, 1, .36, 1);
+    }
+    .button-primary { border-color: var(--accent); background: var(--accent); color: var(--accent-ink); }
+    .button-primary:hover { border-color: #d7b574; background: #d7b574; }
+    .button-secondary { background: var(--raised); color: var(--text); }
+    .button-secondary:hover { border-color: rgba(237, 237, 237, .2); background: #2a2a2d; }
+    .hero-note { display: flex; align-items: center; gap: 10px; margin-top: 28px; color: var(--muted); font-size: 13px; }
+    .note-mark { width: 6px; height: 6px; flex: 0 0 6px; border-radius: 50%; background: var(--accent); }
+
+    .status-panel {
+      padding: 24px;
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      background: var(--surface);
+    }
+    .panel-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; padding-bottom: 22px; border-bottom: 1px solid var(--border); }
+    .panel-label { display: block; margin-bottom: 4px; color: var(--muted); font-family: var(--mono); font-size: 11px; }
+    .panel-title { margin: 0; font-size: 18px; font-weight: 500; }
+    .state-text { color: var(--secondary); font-family: var(--mono); font-size: 11px; font-variant-numeric: tabular-nums; }
+    .connection-row { display: flex; align-items: flex-start; gap: 14px; padding-block: 24px; }
+    .state-dot { width: 9px; height: 9px; flex: 0 0 9px; margin-top: 7px; border-radius: 50%; background: var(--accent); }
+    [data-state="online"] .state-dot { background: var(--positive); }
+    [data-state="offline"] .state-dot { background: var(--negative); }
+    .connection-title { margin: 0; font-size: 17px; font-weight: 500; }
+    .connection-description { margin: 4px 0 0; color: var(--secondary); font-size: 13px; }
+    .panel-footer {
+      display: flex;
+      justify-content: space-between;
+      gap: 16px;
+      padding-top: 16px;
+      border-top: 1px solid var(--border);
+      color: var(--muted);
+      font-family: var(--mono);
+      font-size: 11px;
+      font-variant-numeric: tabular-nums;
+    }
+    .panel-footer span:last-child { text-align: right; }
+
+    .section { padding-block: 64px; border-top: 1px solid var(--border); }
+    .section-heading {
+      display: flex;
+      align-items: flex-end;
+      justify-content: space-between;
+      gap: 32px;
+      margin-bottom: 32px;
+    }
+    .section-heading h2 { margin: 0; font-size: 28px; font-weight: 500; letter-spacing: -.015em; line-height: 1.2; }
+    .section-heading p { max-width: 420px; margin: 0; color: var(--secondary); font-size: 14px; }
+    .steps { display: grid; grid-template-columns: repeat(3, 1fr); gap: 32px; }
+    .step { padding-top: 18px; border-top: 1px solid rgba(201, 158, 86, .48); }
+    .step-number { color: var(--accent); font-family: var(--mono); font-size: 12px; font-variant-numeric: tabular-nums; }
+    .step h3 { margin: 18px 0 8px; font-size: 17px; font-weight: 500; }
+    .step p { max-width: 320px; margin: 0; color: var(--secondary); font-size: 14px; line-height: 1.65; }
+
+    .management {
+      display: grid;
+      grid-template-columns: .8fr 1.2fr;
+      gap: 64px;
+      align-items: start;
+    }
+    .management h2 { margin: 0; font-size: 28px; font-weight: 500; line-height: 1.2; }
+    .management-copy { margin: 16px 0 0; color: var(--secondary); font-size: 14px; }
+    .command-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 20px;
+      padding: 18px 0;
+      border-bottom: 1px solid var(--border);
+    }
+    .command-row:first-child { padding-top: 0; }
+    .command-name { color: var(--accent); font-family: var(--mono); font-size: 14px; }
+    .command-description { color: var(--secondary); font-size: 13px; text-align: right; }
+    .payment-note {
+      margin-top: 32px;
+      padding-left: 16px;
+      border-left: 2px solid var(--accent);
+      color: var(--secondary);
+      font-size: 13px;
+      line-height: 1.7;
+    }
+    .payment-note strong { color: var(--text); font-weight: 500; }
+    .site-footer {
+      display: flex;
+      justify-content: space-between;
+      gap: 24px;
+      padding-block: 24px 32px;
+      border-top: 1px solid var(--border);
+      color: var(--muted);
+      font-size: 12px;
+    }
+    .site-footer a { color: var(--secondary); text-decoration: underline; text-decoration-color: rgba(161, 161, 166, .35); text-underline-offset: 3px; }
+
+    @media (max-width: 860px) {
+      .hero { grid-template-columns: 1fr; gap: 40px; min-height: 0; padding-block: 64px; }
+      .status-panel { max-width: 560px; }
+      .management { grid-template-columns: 1fr; gap: 28px; }
+    }
+    @media (max-width: 640px) {
+      .shell { width: min(100% - 40px, 520px); }
+      .site-header { min-height: 64px; }
+      .header-nav { gap: 14px; font-size: 12px; }
+      .header-nav a:last-child { display: none; }
+      .hero { gap: 32px; padding-block: 52px 56px; }
+      h1 { font-size: clamp(36px, 10vw, 48px); }
+      .hero-copy { font-size: 16px; }
+      .section { padding-block: 48px; }
+      .section-heading { align-items: flex-start; flex-direction: column; gap: 12px; }
+      .section-heading h2, .management h2 { font-size: 25px; }
+      .steps { grid-template-columns: 1fr; gap: 28px; }
+      .step { display: grid; grid-template-columns: 40px 1fr; column-gap: 12px; }
+      .step-number { grid-row: span 2; padding-top: 2px; }
+      .step h3 { margin: 0 0 6px; }
+      .step p { max-width: none; }
+      .status-panel { padding: 20px; }
+      .panel-footer { flex-direction: column; gap: 4px; }
+      .panel-footer span:last-child { text-align: left; }
+      .command-row { align-items: flex-start; flex-direction: column; gap: 4px; }
+      .command-description { text-align: left; }
+      .site-footer { flex-direction: column; gap: 8px; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      html { scroll-behavior: auto; }
+      *, *::before, *::after { transition-duration: .01ms !important; }
+    }
   </style>
 </head>
 <body>
-  <main>
-    <h1>VIP Role Shop</h1>
-    <p>The Discord VIP shop service. Open Discord and use <strong>/vipshop</strong> to browse available roles and submit a private purchase request.</p>
-    <div class="status" id="service-status" data-state="starting" role="status" aria-live="polite">
-      <span class="dot" aria-hidden="true"></span>
-      <span id="status-label">Checking service status…</span>
-    </div>
-  </main>
-  <footer>© 2026 Rafik Dev | DisVipShopBot</footer>
+  <div class="shell">
+    <header class="site-header">
+      <a class="brand" href="/" aria-label="DisVipShopBot home">
+        <span class="brand-mark" aria-hidden="true">DV</span>
+        <span>DisVipShopBot</span>
+      </a>
+      <nav class="header-nav" aria-label="Main navigation">
+        <a href="#purchase-flow">How it works</a>
+        <a href="#management">Administration</a>
+        <a href="/health">Service health</a>
+      </nav>
+    </header>
+
+    <main>
+      <section class="hero" aria-labelledby="page-title">
+        <div>
+          <p class="eyebrow">DISCORD ROLE SHOP</p>
+          <h1 id="page-title">VIP role requests, reviewed by your seller team</h1>
+          <p class="hero-copy">
+            Members choose a role and submit a private request. Trusted sellers review it
+            before the bot grants the role.
+          </p>
+          <div class="actions">
+            <a class="button button-primary" href="#purchase-flow">View purchase flow</a>
+            <a class="button button-secondary" href="#management">Manager controls</a>
+          </div>
+          <div class="hero-note">
+            <span class="note-mark" aria-hidden="true"></span>
+            <span>Payment is checked by your staff, not processed by the bot</span>
+          </div>
+        </div>
+
+        <aside class="status-panel" aria-labelledby="service-title">
+          <div class="panel-heading">
+            <div>
+              <span class="panel-label">SERVICE STATUS</span>
+              <h2 class="panel-title" id="service-title">Discord connection</h2>
+            </div>
+            <span class="state-text" id="state-code">CHECKING</span>
+          </div>
+          <div class="connection-row" id="service-status" data-state="checking" role="status" aria-live="polite">
+            <span class="state-dot" aria-hidden="true"></span>
+            <div>
+              <p class="connection-title" id="status-title">Checking connection</p>
+              <p class="connection-description" id="status-description">
+                Waiting for the bot to report its gateway status.
+              </p>
+            </div>
+          </div>
+          <div class="panel-footer">
+            <span>Endpoint /health</span>
+            <span>Automatic check · 15 sec</span>
+          </div>
+        </aside>
+      </section>
+
+      <section class="section" id="purchase-flow" aria-labelledby="flow-title">
+        <div class="section-heading">
+          <h2 id="flow-title">How a purchase request works</h2>
+          <p>Every request stays private until a seller has checked it.</p>
+        </div>
+        <div class="steps">
+          <article class="step">
+            <span class="step-number">01</span>
+            <h3>Choose a role</h3>
+            <p>A member runs <code>/vipshop</code>, selects a VIP role, and reviews its listed price.</p>
+          </article>
+          <article class="step">
+            <span class="step-number">02</span>
+            <h3>Open a private request</h3>
+            <p>The bot creates a ticket visible to the member, the Seller team, and the bot.</p>
+          </article>
+          <article class="step">
+            <span class="step-number">03</span>
+            <h3>Seller reviews the request</h3>
+            <p>A trusted seller verifies payment and approves or rejects the request. Approval grants the selected Discord role.</p>
+          </article>
+        </div>
+      </section>
+
+      <section class="section" id="management" aria-labelledby="management-title">
+        <div class="management">
+          <div>
+            <p class="eyebrow">SERVER MANAGERS</p>
+            <h2 id="management-title">Manage the shop from Discord</h2>
+            <p class="management-copy">
+              No code edits or copied channel IDs. Managers can choose server roles and
+              channels and update product prices through a private control panel.
+            </p>
+          </div>
+          <div>
+            <div class="command-row">
+              <span class="command-name">/vipadmin</span>
+              <span class="command-description">Configure categories, sellers, logs, prices, and VIP roles</span>
+            </div>
+            <div class="command-row">
+              <span class="command-name">/vipshop</span>
+              <span class="command-description">Open the member-facing role catalogue</span>
+            </div>
+            <p class="payment-note">
+              <strong>Payment handling</strong><br>
+              DisVipShopBot records purchase requests and grants roles after seller approval.
+              It does not collect credits, process payments, or independently verify payment.
+            </p>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="site-footer">
+      <span>© 2026 DisVipShopBot · Rafik Dev</span>
+      <span>Visual design principles adapted from <a href="https://github.com/heydamir/unslop" rel="noopener noreferrer">unslop by Damir Sokolovsky</a> · CC BY 4.0</span>
+    </footer>
+  </div>
+
   <script>
-    async function refreshStatus() {
-      const status = document.getElementById("service-status");
-      const label = document.getElementById("status-label");
+    const statusPanel = document.getElementById("service-status");
+    const statusTitle = document.getElementById("status-title");
+    const statusDescription = document.getElementById("status-description");
+    const stateCode = document.getElementById("state-code");
+
+    async function refreshServiceStatus() {
       try {
         const response = await fetch("/health", { cache: "no-store" });
         const data = await response.json();
-        const state = data.discord_connected ? "online" : "offline";
-        status.dataset.state = state;
-        label.textContent = data.discord_connected ? "Discord bot connected" : "Bot is starting or disconnected";
+        if (data.discord_connected === true) {
+          statusPanel.dataset.state = "online";
+          statusTitle.textContent = "Connected to Discord";
+          statusDescription.textContent = "The bot is connected and ready to receive commands.";
+          stateCode.textContent = "ONLINE";
+        } else {
+          statusPanel.dataset.state = "offline";
+          statusTitle.textContent = data.status === "starting" ? "Connecting to Discord" : "Disconnected from Discord";
+          statusDescription.textContent = data.status === "starting"
+            ? "The service is starting. Check again in a moment."
+            : "The bot is not currently connected to the Discord gateway.";
+          stateCode.textContent = data.status === "starting" ? "STARTING" : "OFFLINE";
+        }
       } catch {
-        status.dataset.state = "offline";
-        label.textContent = "Status is temporarily unavailable";
+        statusPanel.dataset.state = "offline";
+        statusTitle.textContent = "Status unavailable";
+        statusDescription.textContent = "The health endpoint could not be reached.";
+        stateCode.textContent = "UNKNOWN";
       }
     }
-    refreshStatus();
-    window.setInterval(refreshStatus, 15000);
+
+    refreshServiceStatus();
+    window.setInterval(refreshServiceStatus, 15000);
   </script>
 </body>
 </html>
