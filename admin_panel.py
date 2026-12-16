@@ -376,7 +376,7 @@ class ProductPickerView(ManagedView):
         options = [
             discord.SelectOption(
                 label=product_label(name)[:100],
-                description=f"{price:g}M credits",
+                description=f"{price:g}M · {format_role_duration(config.role_durations_days.get(name))}",
                 value=name,
             )
             for name, (price, _) in config.vip_roles.items()
@@ -856,7 +856,7 @@ class MemberRoleProductSelect(Select):
         options = [
             discord.SelectOption(
                 label=product_label(name)[:100],
-                description=f"{price:g}M credits",
+                description=f"{price:g}M · {format_role_duration(panel.config.role_durations_days.get(name))}",
                 value=name,
             )
             for name, (price, _) in panel.config.vip_roles.items()
@@ -1181,8 +1181,16 @@ class CreateProductModal(Modal, title="Add VIP product"):
             max_length=16,
             required=True,
         )
+        self.duration_input = TextInput(
+            label="Role duration in days (optional)",
+            placeholder="Leave blank for permanent access",
+            min_length=0,
+            max_length=5,
+            required=False,
+        )
         self.add_item(self.name_input)
         self.add_item(self.price_input)
+        self.add_item(self.duration_input)
 
     async def on_submit(self, interaction: discord.Interaction) -> None:
         if interaction.user.id != self.owner_id:
@@ -1253,12 +1261,19 @@ class CreateProductModal(Modal, title="Add VIP product"):
                 ephemeral=True,
             )
             return
+        try:
+            duration_days = parse_optional_duration_days(str(self.duration_input.value))
+        except ValueError as exc:
+            await interaction.response.send_message(str(exc), ephemeral=True)
+            return
 
         self.config.vip_roles[name] = (float(amount), role.id)
+        self.config.role_durations_days[name] = duration_days
         try:
             self.store.save(self.config)
         except OSError:
             self.config.vip_roles.pop(name, None)
+            self.config.role_durations_days.pop(name, None)
             logger.exception("Could not save the new VIP product")
             await interaction.response.send_message(
                 "The product could not be saved. Check the bot's persistent data folder.",
@@ -1269,11 +1284,13 @@ class CreateProductModal(Modal, title="Add VIP product"):
         await send_admin_audit(
             interaction.guild,
             self.config,
-            f"VIP product {product_label(name)} ({float(amount):g}M) linked to "
-            f"role {role.name} by {interaction.user}.",
+            f"VIP product {product_label(name)} ({float(amount):g}M, "
+            f"{format_role_duration(duration_days)}) linked to role {role.name} "
+            f"by {interaction.user}.",
         )
         await interaction.response.send_message(
-            f"Added {product_label(name)} at {float(amount):g}M credits, linked to {role.mention}.",
+            f"Added {product_label(name)} at {float(amount):g}M credits, linked to {role.mention}. "
+            f"Role duration: {format_role_duration(duration_days)}.",
             ephemeral=True,
         )
 
@@ -1313,7 +1330,7 @@ class ProductRemovalPickerView(ManagedView):
         options = [
             discord.SelectOption(
                 label=product_label(name)[:100],
-                description=f"{price:g}M credits",
+                description=f"{price:g}M · {format_role_duration(config.role_durations_days.get(name))}",
                 value=name,
             )
             for name, (price, _) in config.vip_roles.items()
@@ -1385,10 +1402,12 @@ class ConfirmProductRemovalView(ManagedView):
             )
             return
         removed = self.config.vip_roles.pop(self.product_name)
+        removed_duration = self.config.role_durations_days.pop(self.product_name, None)
         try:
             self.store.save(self.config)
         except OSError:
             self.config.vip_roles[self.product_name] = removed
+            self.config.role_durations_days[self.product_name] = removed_duration
             logger.exception("Could not save VIP product removal")
             await interaction.response.send_message(
                 "The product could not be removed. Check the bot's persistent data folder.",
