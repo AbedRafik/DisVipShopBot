@@ -934,15 +934,13 @@ class GrantMemberVipRoleButton(Button):
         if error or member is None or role is None:
             await interaction.response.send_message(error or "Member or role not found.", ephemeral=True)
             return
-        if role in member.roles:
-            await interaction.response.send_message(
-                f"{member.mention} already has {role.mention}.", ephemeral=True
-            )
-            return
+        was_already_assigned = role in member.roles
+        duration_days = self.panel.config.role_durations_days.get(self.panel.product_name)
         try:
-            await member.add_roles(
-                role, reason=f"VIP role granted through /vipadmin by {interaction.user}"
-            )
+            if not was_already_assigned:
+                await member.add_roles(
+                    role, reason=f"VIP role granted through /vipadmin by {interaction.user}"
+                )
         except discord.Forbidden:
             await interaction.response.send_message(
                 "Discord denied this role change. Check the bot's Manage Roles permission and role hierarchy.",
@@ -955,15 +953,53 @@ class GrantMemberVipRoleButton(Button):
                 "Discord could not grant the role. Please try again.", ephemeral=True
             )
             return
+
+        try:
+            if duration_days is None:
+                self.panel.expiration_store.clear_expiration(
+                    interaction.guild.id, member.id, role.id
+                )
+            else:
+                expires_at = datetime.now(timezone.utc) + timedelta(days=duration_days)
+                self.panel.expiration_store.set_expiration(
+                    interaction.guild.id, member.id, role.id, expires_at
+                )
+        except (OSError, ValueError):
+            logger.exception("Could not save VIP role expiry for member %s", member.id)
+            if not was_already_assigned:
+                try:
+                    await member.remove_roles(
+                        role, reason="Rollback: role expiry could not be saved"
+                    )
+                except discord.HTTPException:
+                    logger.critical(
+                        "Could not roll back VIP role %s from member %s after expiry save failed",
+                        role.id,
+                        member.id,
+                    )
+            await interaction.response.send_message(
+                "The role could not be safely scheduled. No new role grant was kept. "
+                "Check the bot's persistent data folder and try again.",
+                ephemeral=True,
+            )
+            return
+
+        duration_label = format_role_duration(duration_days)
         await send_admin_audit(
             interaction.guild, self.panel.config,
-            f"VIP role {product_label(self.panel.product_name)} granted to {member} ({member.id}) by {interaction.user}.",
+            f"VIP role {product_label(self.panel.product_name)} granted to {member} ({member.id}) "
+            f"by {interaction.user}; duration: {duration_label}.",
+        )
+        state_note = (
+            f"{role.mention} is assigned to {member.mention}; duration: {duration_label}."
+            if not was_already_assigned
+            else f"{member.mention} already had {role.mention}; its duration is now {duration_label}."
         )
         await interaction.response.edit_message(
             embed=build_member_role_embed(
                 interaction.guild, self.panel.config,
                 self.panel.member_id, self.panel.product_name,
-                f"{role.mention} was granted to {member.mention}.",
+                state_note,
             ),
             view=self.panel,
         )
@@ -1053,6 +1089,13 @@ class ConfirmMemberVipRoleRemovalView(ManagedView):
             logger.exception("Could not remove VIP role %s from member %s", role.id, member.id)
             await interaction.response.send_message("Discord could not remove the role. Try again.", ephemeral=True)
             return
+        try:
+            self.expiration_store.clear_expiration(
+                interaction.guild.id, member.id, role.id
+            )
+        except OSError:
+            # The expiry worker will see the role is already absent and clean up its record.
+            logger.exception("Could not clear expiry record after manual role removal")
         await send_admin_audit(
             interaction.guild, self.config,
             f"VIP role {product_label(self.product_name)} removed from {member} ({member.id}) by {interaction.user}.",
