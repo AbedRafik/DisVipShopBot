@@ -948,24 +948,9 @@ class GrantMemberVipRoleButton(Button):
             return
         was_already_assigned = role in member.roles
         duration_days = self.panel.config.role_durations_days.get(self.panel.product_name)
-        try:
-            if not was_already_assigned:
-                await member.add_roles(
-                    role, reason=f"VIP role granted through /vipadmin by {interaction.user}"
-                )
-        except discord.Forbidden:
-            await interaction.response.send_message(
-                "Discord denied this role change. Check the bot's Manage Roles permission and role hierarchy.",
-                ephemeral=True,
-            )
-            return
-        except discord.HTTPException:
-            logger.exception("Could not grant VIP role %s to member %s", role.id, member.id)
-            await interaction.response.send_message(
-                "Discord could not grant the role. Please try again.", ephemeral=True
-            )
-            return
-
+        previous_expiration = self.panel.expiration_store.get(
+            interaction.guild.id, member.id, role.id
+        )
         try:
             if duration_days is None:
                 self.panel.expiration_store.clear_expiration(
@@ -978,23 +963,50 @@ class GrantMemberVipRoleButton(Button):
                 )
         except (OSError, ValueError):
             logger.exception("Could not save VIP role expiry for member %s", member.id)
-            if not was_already_assigned:
-                try:
-                    await member.remove_roles(
-                        role, reason="Rollback: role expiry could not be saved"
-                    )
-                except discord.HTTPException:
-                    logger.critical(
-                        "Could not roll back VIP role %s from member %s after expiry save failed",
-                        role.id,
-                        member.id,
-                    )
             await interaction.response.send_message(
-                "The role could not be safely scheduled. No new role grant was kept. "
+                "The role could not be safely scheduled. No role change was made. "
                 "Check the bot's persistent data folder and try again.",
                 ephemeral=True,
             )
             return
+
+        if not was_already_assigned:
+            try:
+                await member.add_roles(
+                    role, reason=f"VIP role granted through /vipadmin by {interaction.user}"
+                )
+            except discord.Forbidden:
+                try:
+                    if previous_expiration is None:
+                        self.panel.expiration_store.clear_expiration(
+                            interaction.guild.id, member.id, role.id
+                        )
+                    else:
+                        self.panel.expiration_store.set_expiration(
+                            interaction.guild.id,
+                            member.id,
+                            role.id,
+                            previous_expiration.expires_at,
+                        )
+                except (OSError, ValueError):
+                    logger.critical(
+                        "Could not restore previous VIP role expiry after Discord denied grant",
+                        exc_info=True,
+                    )
+                await interaction.response.send_message(
+                    "Discord denied this role change. Check the bot's Manage Roles permission and role hierarchy.",
+                    ephemeral=True,
+                )
+                return
+            except discord.HTTPException:
+                # The API result can be uncertain; keep the expiration record fail-safe.
+                logger.exception("Role grant result is uncertain for member %s", member.id)
+                await interaction.response.send_message(
+                    "Discord could not confirm the role change. Please retry. "
+                    "Any temporary grant is already scheduled for expiry.",
+                    ephemeral=True,
+                )
+                return
 
         duration_label = format_role_duration(duration_days)
         await send_admin_audit(
