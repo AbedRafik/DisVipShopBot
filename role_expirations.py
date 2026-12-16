@@ -45,35 +45,41 @@ class RoleExpirationStore:
             return {}
         try:
             payload = json.loads(self.path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
-            logger.exception("Could not read role expiration data; no expirations were loaded")
-            return {}
-        if not isinstance(payload, dict) or not isinstance(payload.get("expirations"), list):
-            logger.error("Role expiration file has an invalid structure; no expirations were loaded")
-            return {}
+        except (OSError, json.JSONDecodeError) as exc:
+            raise RuntimeError(
+                "Role expiration data could not be read. Refusing to start so temporary "
+                "VIP roles are not silently made permanent. Restore or repair role_expirations.json."
+            ) from exc
+        if (
+            not isinstance(payload, dict)
+            or payload.get("version") != 1
+            or not isinstance(payload.get("expirations"), list)
+        ):
+            raise RuntimeError(
+                "Role expiration data has an unsupported or invalid structure. "
+                "Restore or repair role_expirations.json before restarting the bot."
+            )
 
         records: dict[str, RoleExpiration] = {}
         for item in payload["expirations"]:
             if not isinstance(item, dict):
-                logger.warning("Skipping malformed role expiration record")
-                continue
+                raise RuntimeError("Role expiration data contains a malformed record")
             guild_id = _positive_id(item.get("guild_id"))
             member_id = _positive_id(item.get("member_id"))
             role_id = _positive_id(item.get("role_id"))
             raw_expiry = item.get("expires_at")
             if not all((guild_id, member_id, role_id)) or not isinstance(raw_expiry, str):
-                logger.warning("Skipping role expiration record with invalid IDs or expiry")
-                continue
+                raise RuntimeError("Role expiration data contains invalid IDs or expiry values")
             try:
                 expiry = datetime.fromisoformat(raw_expiry)
-            except ValueError:
-                logger.warning("Skipping role expiration record with an invalid timestamp")
-                continue
+            except ValueError as exc:
+                raise RuntimeError("Role expiration data contains an invalid timestamp") from exc
             if expiry.tzinfo is None or expiry.utcoffset() is None:
-                logger.warning("Skipping role expiration record without a timezone")
-                continue
+                raise RuntimeError("Role expiration data contains a timestamp without a timezone")
             expiry = expiry.astimezone(timezone.utc)
             record = RoleExpiration(guild_id, member_id, role_id, expiry)
+            if record.key in records:
+                raise RuntimeError("Role expiration data contains a duplicate member/role record")
             records[record.key] = record
         return records
 
