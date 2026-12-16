@@ -29,3 +29,5 @@ instance/
 .DS_Store
 .idea/
 .vscode/
+/data/
+*.sqlite3
