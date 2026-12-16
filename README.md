@@ -87,7 +87,3 @@ ruff check .
 ```
 
 GitHub Actions runs syntax compilation, unit tests, Ruff, and `pip-audit` across Python 3.11, 3.12, and 3.13 on every push and pull request.
-
-## Design credit
-
-The visual and interaction polish follows the principles of [unslop by Damir Sokolovsky](https://github.com/heydamir/unslop), licensed under CC BY 4.0.
