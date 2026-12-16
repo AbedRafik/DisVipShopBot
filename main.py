@@ -19,7 +19,7 @@ from admin_approval_view import AdminApprovalView
 from admin_panel import register_admin_command
 from config import Settings, load_settings
 from shop_config import ShopConfigStore
-from role_expirations import RoleExpiration, RoleExpirationStore
+from role_expirations import RoleExpirationStore
 from ticket_metadata import parse_ticket_metadata, serialize_ticket_metadata
 
 logging.basicConfig(
@@ -89,8 +89,9 @@ class VIPBot(discord.Client):
         guild = discord.Object(id=SETTINGS.guild_id)
         self.tree.copy_global_to(guild=guild)
         await self.tree.sync(guild=guild)
-        # The role selector has stable custom IDs and no shared per-user selection state.
-        self.add_view(VIPSelectView())
+        # Register the persistent shop selector only when the catalogue has options.
+        if VIP_ROLES:
+            self.add_view(VIPSelectView())
 
     async def validate_guild_configuration(self, guild: discord.Guild) -> None:
         if SHOP_CONFIG.paid_category_id is None:
@@ -224,7 +225,8 @@ def find_existing_ticket(
 class VIPSelectView(View):
     def __init__(self) -> None:
         super().__init__(timeout=None)
-        self.add_item(VIPSelect())
+        if VIP_ROLES:
+            self.add_item(VIPSelect())
 
 
 class VIPSelect(Select):
@@ -232,7 +234,10 @@ class VIPSelect(Select):
         options = [
             discord.SelectOption(
                 label=role_name.split("「")[-1].removesuffix("」"),
-                description=f"Price: {price:g}M credits",
+                description=(
+                    f"{price:g}M · "
+                    f"{'Permanent' if SHOP_CONFIG.role_durations_days.get(role_name) is None else str(SHOP_CONFIG.role_durations_days[role_name]) + ' days'}"
+                ),
                 value=role_name,
             )
             for role_name, (price, _) in VIP_ROLES.items()
@@ -438,6 +443,8 @@ class ConfirmPurchaseView(View):
                 VIP_ROLES,
                 send_log,
                 int(SHOP_CONFIG.seller_role_id),
+                SHOP_CONFIG.role_durations_days,
+                EXPIRATION_STORE,
             )
             price = role_data[0]
             duration_days = SHOP_CONFIG.role_durations_days.get(self.role_name)
