@@ -44,11 +44,50 @@ class DiscordViewSmokeTests(unittest.TestCase):
                 config=main.SHOP_CONFIG,
                 store=main.CONFIG_STORE,
             )
-            self.assertEqual(len(admin_view.children), 6)
+            self.assertEqual(len(admin_view.children), 7)
             self.assertEqual(
                 [item.row for item in admin_view.children],
-                [0, 1, 2, 3, 3, 3],
+                [0, 1, 2, 3, 3, 3, 4],
             )
+
+            from admin_panel import (
+                AddProductRolePickerView,
+                ConfirmMemberVipRoleRemovalView,
+                ConfirmProductRemovalView,
+                MemberRoleAdminView,
+                ProductPickerView,
+            )
+            product_view = ProductPickerView(
+                123456789012345678, main.SETTINGS, main.SHOP_CONFIG, main.CONFIG_STORE
+            )
+            self.assertEqual(len(product_view.children), 3)
+            self.assertEqual([item.row for item in product_view.children], [0, 1, 1])
+
+            member_view = MemberRoleAdminView(123456789012345678, main.SHOP_CONFIG)
+            self.assertEqual(len(member_view.children), 4)
+            self.assertEqual([item.row for item in member_view.children], [0, 1, 2, 2])
+
+            role_picker = AddProductRolePickerView(
+                123456789012345678, main.SHOP_CONFIG, main.CONFIG_STORE
+            )
+            self.assertEqual(len(role_picker.children), 1)
+            self.assertEqual(role_picker.children[0].row, 0)
+
+            remove_product = ConfirmProductRemovalView(
+                123456789012345678,
+                main.SHOP_CONFIG,
+                main.CONFIG_STORE,
+                next(iter(main.SHOP_CONFIG.vip_roles)),
+            )
+            remove_member_role = ConfirmMemberVipRoleRemovalView(
+                123456789012345678,
+                main.SHOP_CONFIG,
+                123456789012345678,
+                next(iter(main.SHOP_CONFIG.vip_roles)),
+                next(iter(main.SHOP_CONFIG.vip_roles.values()))[1],
+            )
+            self.assertEqual(len(remove_product.children), 2)
+            self.assertEqual(len(remove_member_role.children), 2)
             self.assertIn("vipadmin", [command.name for command in main.bot.tree.get_commands()])
 
 
