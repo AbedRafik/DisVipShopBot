@@ -153,6 +153,11 @@ class VIPBot(discord.Client):
                     channel.id,
                 )
                 continue
+            ticket_duration_days = (
+                metadata["duration_days"]
+                if metadata["duration_configured"]
+                else SHOP_CONFIG.role_durations_days.get(metadata["role_name"])
+            )
             view = AdminApprovalView(
                 metadata["role_name"],
                 metadata["user_id"],
@@ -160,7 +165,7 @@ class VIPBot(discord.Client):
                 VIP_ROLES,
                 send_log,
                 int(SHOP_CONFIG.seller_role_id),
-                SHOP_CONFIG.role_durations_days,
+                ticket_duration_days,
                 EXPIRATION_STORE,
             )
             self.add_view(view, message_id=message_id)
@@ -420,11 +425,13 @@ class ConfirmPurchaseView(View):
                 manage_messages=True,
             ),
         }
+        duration_days = SHOP_CONFIG.role_durations_days.get(self.role_name)
         metadata_topic = serialize_ticket_metadata(
             user_id=member.id,
             role_name=self.role_name,
             message_id=None,
             status="pending",
+            duration_days=duration_days,
         )
 
         channel: discord.TextChannel | None = None
@@ -443,7 +450,7 @@ class ConfirmPurchaseView(View):
                 VIP_ROLES,
                 send_log,
                 int(SHOP_CONFIG.seller_role_id),
-                SHOP_CONFIG.role_durations_days,
+                duration_days,
                 EXPIRATION_STORE,
             )
             price = role_data[0]
@@ -474,6 +481,7 @@ class ConfirmPurchaseView(View):
                     role_name=self.role_name,
                     message_id=request_message.id,
                     status="pending",
+                    duration_days=duration_days,
                 )
             )
         except discord.Forbidden:
