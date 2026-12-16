@@ -1,0 +1,556 @@
+"""Discord-native administration panel for non-technical server managers."""
+
+from __future__ import annotations
+
+import logging
+import math
+from decimal import Decimal, InvalidOperation
+from typing import Callable
+
+import discord
+from discord import app_commands
+from discord.ui import Button, ChannelSelect, Modal, RoleSelect, Select, TextInput, View
+
+from config import Settings
+from shop_config import ShopConfig, ShopConfigStore
+from ticket_metadata import parse_ticket_metadata
+
+logger = logging.getLogger(__name__)
+
+
+def pending_ticket_count(guild: discord.Guild, config: ShopConfig) -> int:
+    if config.paid_category_id is None:
+        return 0
+    category = guild.get_channel(config.paid_category_id)
+    if not isinstance(category, discord.CategoryChannel):
+        return 0
+    return sum(
+        1
+        for channel in category.text_channels
+        if (metadata := parse_ticket_metadata(channel.topic)) is not None
+        and metadata["status"] == "pending"
+    )
+
+
+def build_admin_embed(
+    guild: discord.Guild, config: ShopConfig, note: str | None = None
+) -> discord.Embed:
+    category = guild.get_channel(config.paid_category_id) if config.paid_category_id else None
+    seller = guild.get_role(config.seller_role_id) if config.seller_role_id else None
+    log_channel = guild.get_channel(config.log_channel_id) if config.log_channel_id else None
+    if log_channel is None and config.log_channel_id is None:
+        log_channel = discord.utils.get(guild.text_channels, name="logs")
+
+    embed = discord.Embed(
+        title="Shop administration",
+        description=(
+            "Configure the shop below. Changes are saved automatically and take effect "
+            "for new purchase requests."
+        ),
+        color=discord.Color.from_rgb(30, 32, 35),
+    )
+    embed.add_field(
+        name="Ticket category",
+        value=category.mention if isinstance(category, discord.CategoryChannel) else "Not configured",
+        inline=True,
+    )
+    embed.add_field(
+        name="Seller role",
+        value=seller.mention if seller is not None else "Not configured",
+        inline=True,
+    )
+    embed.add_field(
+        name="Audit log",
+        value=log_channel.mention if isinstance(log_channel, discord.TextChannel) else "Not configured",
+        inline=True,
+    )
+    product_lines = []
+    for name, (price, role_id) in config.vip_roles.items():
+        role = guild.get_role(role_id)
+        role_label = role.mention if role is not None else f"Missing role ({role_id})"
+        product_lines.append(f"**{discord.utils.escape_markdown(name)}** · `{price:g}M` · {role_label}")
+    embed.add_field(name="VIP products", value="\n".join(product_lines) or "No products configured", inline=False)
+    count = pending_ticket_count(guild, config)
+    embed.add_field(name="Pending requests", value=str(count), inline=True)
+    embed.set_footer(text="Only server managers can use this private panel")
+    if note:
+        embed.description = f"{note}\n\n{embed.description}"
+    return embed
+
+
+def build_product_embed(
+    guild: discord.Guild, config: ShopConfig, product_name: str, note: str | None = None
+) -> discord.Embed:
+    price, role_id = config.vip_roles[product_name]
+    role = guild.get_role(role_id)
+    embed = discord.Embed(
+        title=product_name,
+        description="Change the listed price or select the Discord role granted after approval.",
+        color=discord.Color.from_rgb(30, 32, 35),
+    )
+    embed.add_field(name="Price", value=f"`{price:g}M` credits", inline=True)
+    embed.add_field(
+        name="Granted role",
+        value=role.mention if role else f"Missing role ({role_id})",
+        inline=True,
+    )
+    if role is not None and not role.is_assignable():
+        embed.add_field(
+            name="Role hierarchy",
+            value="The bot cannot grant this role yet. Move the bot's highest role above it.",
+            inline=False,
+        )
+    if note:
+        embed.description = f"{note}\n\n{embed.description}"
+    return embed
+
+
+class ManagedView(View):
+    def __init__(self, owner_id: int, timeout: float = 600) -> None:
+        super().__init__(timeout=timeout)
+        self.owner_id = owner_id
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        if interaction.user.id != self.owner_id:
+            await interaction.response.send_message(
+                "This administration panel belongs to another manager.", ephemeral=True
+            )
+            return False
+        if not isinstance(interaction.user, discord.Member) or not (
+            interaction.user.guild_permissions.manage_guild
+            or interaction.user.guild_permissions.administrator
+        ):
+            await interaction.response.send_message(
+                "You need the Manage Server permission to use this panel.", ephemeral=True
+            )
+            return False
+        return True
+
+
+class AdminDashboardView(ManagedView):
+    def __init__(
+        self,
+        owner_id: int,
+        settings: Settings,
+        config: ShopConfig,
+        store: ShopConfigStore,
+    ) -> None:
+        super().__init__(owner_id)
+        self.settings = settings
+        self.config = config
+        self.store = store
+        self.add_item(TicketCategorySelect(self))
+        self.add_item(SellerRoleSelect(self))
+        self.add_item(AuditChannelSelect(self))
+        self.add_item(ManageProductsButton(self))
+        self.add_item(ClearAuditChannelButton(self))
+        self.add_item(RefreshDashboardButton(self))
+
+    async def save_and_refresh(self, interaction: discord.Interaction, note: str) -> None:
+        try:
+            self.store.save(self.config)
+        except OSError:
+            logger.exception("Could not save shop settings")
+            await interaction.response.send_message(
+                "The change could not be saved. Check that the bot's data folder is writable "
+                "and persistent on the hosting platform.",
+                ephemeral=True,
+            )
+            return
+        if interaction.guild is None:
+            await interaction.response.send_message("Server not found.", ephemeral=True)
+            return
+        await interaction.response.edit_message(
+            embed=build_admin_embed(interaction.guild, self.config, note), view=self
+        )
+
+
+class TicketCategorySelect(ChannelSelect):
+    def __init__(self, panel: AdminDashboardView) -> None:
+        self.panel = panel
+        super().__init__(
+            channel_types=[discord.ChannelType.category],
+            placeholder="Choose the ticket category",
+            min_values=1,
+            max_values=1,
+        )
+
+    async def callback(self, interaction: discord.Interaction) -> None:
+        if interaction.guild is None:
+            return
+        selected = self.values[0]
+        if not isinstance(selected, discord.CategoryChannel):
+            await interaction.response.send_message("Choose a category channel.", ephemeral=True)
+            return
+        current_id = self.panel.config.paid_category_id
+        if current_id != selected.id and pending_ticket_count(interaction.guild, self.panel.config):
+            await interaction.response.send_message(
+                "Finish or reject the pending purchase requests before changing the ticket category.",
+                ephemeral=True,
+            )
+            return
+        self.panel.config.paid_category_id = selected.id
+        await self.panel.save_and_refresh(interaction, f"Ticket category set to {selected.mention}.")
+
+
+class SellerRoleSelect(RoleSelect):
+    def __init__(self, panel: AdminDashboardView) -> None:
+        self.panel = panel
+        super().__init__(
+            placeholder="Choose the trusted Seller role",
+            min_values=1,
+            max_values=1,
+        )
+
+    async def callback(self, interaction: discord.Interaction) -> None:
+        if interaction.guild is None:
+            return
+        role = self.values[0]
+        product_role_ids = {role_id for _, role_id in self.panel.config.vip_roles.values()}
+        if role.is_default() or role.id in product_role_ids:
+            await interaction.response.send_message(
+                "Choose a staff role that is not @everyone or a purchasable VIP role.",
+                ephemeral=True,
+            )
+            return
+        if role.id != self.panel.config.seller_role_id and pending_ticket_count(
+            interaction.guild, self.panel.config
+        ):
+            await interaction.response.send_message(
+                "Finish or reject pending requests before changing the Seller role. "
+                "This prevents existing tickets from being hidden from the new team.",
+                ephemeral=True,
+            )
+            return
+        self.panel.config.seller_role_id = role.id
+        await self.panel.save_and_refresh(interaction, f"Seller role set to {role.mention}.")
+
+
+class AuditChannelSelect(ChannelSelect):
+    def __init__(self, panel: AdminDashboardView) -> None:
+        self.panel = panel
+        super().__init__(
+            channel_types=[discord.ChannelType.text],
+            placeholder="Choose the audit-log channel",
+            min_values=1,
+            max_values=1,
+        )
+
+    async def callback(self, interaction: discord.Interaction) -> None:
+        selected = self.values[0]
+        self.panel.config.log_channel_id = selected.id
+        await self.panel.save_and_refresh(
+            interaction, f"Audit messages will be sent to {selected.mention}."
+        )
+
+
+class ManageProductsButton(Button):
+    def __init__(self, panel: AdminDashboardView) -> None:
+        super().__init__(
+            label="Manage VIP products",
+            style=discord.ButtonStyle.primary,
+            custom_id="disvip:admin:manage-products",
+        )
+        self.panel = panel
+
+    async def callback(self, interaction: discord.Interaction) -> None:
+        view = ProductPickerView(
+            self.panel.owner_id,
+            self.panel.settings,
+            self.panel.config,
+            self.panel.store,
+        )
+        await interaction.response.send_message(
+            "Choose the product you want to edit.", view=view, ephemeral=True
+        )
+
+
+class ClearAuditChannelButton(Button):
+    def __init__(self, panel: AdminDashboardView) -> None:
+        super().__init__(
+            label="Use #logs by name",
+            style=discord.ButtonStyle.secondary,
+            custom_id="disvip:admin:clear-log-channel",
+        )
+        self.panel = panel
+
+    async def callback(self, interaction: discord.Interaction) -> None:
+        self.panel.config.log_channel_id = None
+        await self.panel.save_and_refresh(
+            interaction, "The bot will use a text channel named #logs when available."
+        )
+
+
+class RefreshDashboardButton(Button):
+    def __init__(self, panel: AdminDashboardView) -> None:
+        super().__init__(
+            label="Refresh",
+            style=discord.ButtonStyle.secondary,
+            custom_id="disvip:admin:refresh",
+        )
+        self.panel = panel
+
+    async def callback(self, interaction: discord.Interaction) -> None:
+        if interaction.guild is None:
+            return
+        await interaction.response.edit_message(
+            embed=build_admin_embed(interaction.guild, self.panel.config), view=self.panel
+        )
+
+
+class ProductPickerView(ManagedView):
+    def __init__(
+        self,
+        owner_id: int,
+        settings: Settings,
+        config: ShopConfig,
+        store: ShopConfigStore,
+    ) -> None:
+        super().__init__(owner_id, timeout=600)
+        self.settings = settings
+        self.config = config
+        self.store = store
+        options = [
+            discord.SelectOption(
+                label=name[:100],
+                description=f"{price:g}M credits",
+                value=name,
+            )
+            for name, (price, _) in config.vip_roles.items()
+        ][:25]
+        self.add_item(ProductSelect(self, options))
+
+
+class ProductSelect(Select):
+    def __init__(self, panel: ProductPickerView, options: list[discord.SelectOption]) -> None:
+        self.panel = panel
+        super().__init__(placeholder="Select a VIP product", options=options, min_values=1, max_values=1)
+
+    async def callback(self, interaction: discord.Interaction) -> None:
+        product_name = self.values[0]
+        view = ProductEditorView(
+            self.panel.owner_id,
+            self.panel.settings,
+            self.panel.config,
+            self.panel.store,
+            product_name,
+        )
+        if interaction.guild is None:
+            return
+        await interaction.response.send_message(
+            embed=build_product_embed(interaction.guild, self.panel.config, product_name),
+            view=view,
+            ephemeral=True,
+        )
+
+
+class ProductEditorView(ManagedView):
+    def __init__(
+        self,
+        owner_id: int,
+        settings: Settings,
+        config: ShopConfig,
+        store: ShopConfigStore,
+        product_name: str,
+    ) -> None:
+        super().__init__(owner_id, timeout=600)
+        self.settings = settings
+        self.config = config
+        self.store = store
+        self.product_name = product_name
+        self.add_item(ProductRoleSelect(self))
+        self.add_item(EditProductPriceButton(self))
+        self.add_item(RefreshProductButton(self))
+
+
+class ProductRoleSelect(RoleSelect):
+    def __init__(self, editor: ProductEditorView) -> None:
+        self.editor = editor
+        super().__init__(
+            placeholder="Choose the Discord role granted for this product",
+            min_values=1,
+            max_values=1,
+        )
+
+    async def callback(self, interaction: discord.Interaction) -> None:
+        if interaction.guild is None:
+            return
+        new_role = self.values[0]
+        if new_role.is_default():
+            await interaction.response.send_message("@everyone cannot be a VIP product role.", ephemeral=True)
+            return
+        for other_name, (_, other_role_id) in self.editor.config.vip_roles.items():
+            if other_name != self.editor.product_name and other_role_id == new_role.id:
+                await interaction.response.send_message(
+                    "That role is already assigned to another VIP product.", ephemeral=True
+                )
+                return
+        if pending_ticket_count(interaction.guild, self.editor.config):
+            category = interaction.guild.get_channel(self.editor.config.paid_category_id) if self.editor.config.paid_category_id else None
+            pending_for_product = False
+            if isinstance(category, discord.CategoryChannel):
+                pending_for_product = any(
+                    (metadata := parse_ticket_metadata(channel.topic)) is not None
+                    and metadata["status"] == "pending"
+                    and metadata["role_name"] == self.editor.product_name
+                    for channel in category.text_channels
+                )
+            if pending_for_product:
+                await interaction.response.send_message(
+                    "This product has pending requests. Finish them before changing its role.",
+                    ephemeral=True,
+                )
+                return
+        current_price, old_role_id = self.editor.config.vip_roles[self.editor.product_name]
+        self.editor.config.vip_roles[self.editor.product_name] = (current_price, new_role.id)
+        try:
+            self.editor.store.save(self.editor.config)
+        except OSError:
+            self.editor.config.vip_roles[self.editor.product_name] = (current_price, old_role_id)
+            logger.exception("Could not save the selected product role")
+            await interaction.response.send_message(
+                "The change could not be saved. Check the bot's persistent data folder.",
+                ephemeral=True,
+            )
+            return
+        note = f"Role updated to {new_role.mention}."
+        if not new_role.is_assignable():
+            note += " Move the bot's highest role above it before purchases can be fulfilled."
+        await interaction.response.edit_message(
+            embed=build_product_embed(
+                interaction.guild, self.editor.config, self.editor.product_name, note
+            ),
+            view=self.editor,
+        )
+
+
+class EditProductPriceButton(Button):
+    def __init__(self, editor: ProductEditorView) -> None:
+        super().__init__(
+            label="Edit price",
+            style=discord.ButtonStyle.primary,
+            custom_id="disvip:admin:edit-price",
+        )
+        self.editor = editor
+
+    async def callback(self, interaction: discord.Interaction) -> None:
+        price, _ = self.editor.config.vip_roles[self.editor.product_name]
+        await interaction.response.send_modal(
+            ProductPriceModal(
+                self.editor.owner_id,
+                self.editor.config,
+                self.editor.store,
+                self.editor.product_name,
+                price,
+            )
+        )
+
+
+class RefreshProductButton(Button):
+    def __init__(self, editor: ProductEditorView) -> None:
+        super().__init__(
+            label="Refresh",
+            style=discord.ButtonStyle.secondary,
+            custom_id="disvip:admin:refresh-product",
+        )
+        self.editor = editor
+
+    async def callback(self, interaction: discord.Interaction) -> None:
+        if interaction.guild is None:
+            return
+        await interaction.response.edit_message(
+            embed=build_product_embed(
+                interaction.guild, self.editor.config, self.editor.product_name
+            ),
+            view=self.editor,
+        )
+
+
+class ProductPriceModal(Modal, title="Edit VIP product price"):
+    def __init__(
+        self,
+        owner_id: int,
+        config: ShopConfig,
+        store: ShopConfigStore,
+        product_name: str,
+        current_price: float,
+    ) -> None:
+        super().__init__(timeout=300)
+        self.owner_id = owner_id
+        self.config = config
+        self.store = store
+        self.product_name = product_name
+        self.price_input = TextInput(
+            label="Price in M credits",
+            placeholder="For example: 5.5",
+            default=f"{current_price:g}",
+            min_length=1,
+            max_length=16,
+            required=True,
+        )
+        self.add_item(self.price_input)
+
+    async def on_submit(self, interaction: discord.Interaction) -> None:
+        if interaction.user.id != self.owner_id:
+            await interaction.response.send_message("This form belongs to another manager.", ephemeral=True)
+            return
+        raw_price = str(self.price_input.value).strip().replace(",", ".")
+        try:
+            amount = Decimal(raw_price)
+        except InvalidOperation:
+            await interaction.response.send_message(
+                "Enter a valid number, such as 4 or 5.5.", ephemeral=True
+            )
+            return
+        if not amount.is_finite() or amount <= 0 or amount > Decimal("1000000"):
+            await interaction.response.send_message(
+                "The price must be greater than zero and no more than 1,000,000M.",
+                ephemeral=True,
+            )
+            return
+        old_price, role_id = self.config.vip_roles[self.product_name]
+        self.config.vip_roles[self.product_name] = (float(amount), role_id)
+        try:
+            self.store.save(self.config)
+        except OSError:
+            self.config.vip_roles[self.product_name] = (old_price, role_id)
+            logger.exception("Could not save the VIP product price")
+            await interaction.response.send_message(
+                "The price could not be saved. Check the bot's persistent data folder.",
+                ephemeral=True,
+            )
+            return
+        await interaction.response.send_message(
+            f"Price updated for **{self.product_name}** to `{float(amount):g}M` credits.",
+            ephemeral=True,
+        )
+
+
+def register_admin_command(
+    tree: app_commands.CommandTree,
+    settings: Settings,
+    config: ShopConfig,
+    store: ShopConfigStore,
+) -> None:
+    @tree.command(name="vipadmin", description="Configure the VIP shop (server managers only)")
+    @app_commands.guild_only()
+    @app_commands.default_permissions(manage_guild=True)
+    async def vip_admin(interaction: discord.Interaction) -> None:
+        guild = interaction.guild
+        user = interaction.user
+        if guild is None or guild.id != settings.guild_id:
+            await interaction.response.send_message(
+                "This control panel is only available in the configured server.", ephemeral=True
+            )
+            return
+        if not isinstance(user, discord.Member) or not (
+            user.guild_permissions.manage_guild or user.guild_permissions.administrator
+        ):
+            await interaction.response.send_message(
+                "You need the Manage Server permission to open this panel.", ephemeral=True
+            )
+            return
+        view = AdminDashboardView(user.id, settings, config, store)
+        await interaction.response.send_message(
+            embed=build_admin_embed(guild, config), view=view, ephemeral=True
+        )
