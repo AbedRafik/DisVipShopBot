@@ -95,7 +95,21 @@ def build_admin_embed(
             f"**{discord.utils.escape_markdown(product_label(name))}** · "
             f"`{price:g}M` · {role_label} · {duration}"
         )
-    embed.add_field(name="VIP products", value="\n".join(product_lines) or "No products configured", inline=False)
+    product_text = "\n".join(product_lines) or "No products configured"
+    if len(product_text) > 1024:
+        visible_lines: list[str] = []
+        for line in product_lines:
+            remaining = len(product_lines) - len(visible_lines) - 1
+            suffix = f"\n… and {remaining} more" if remaining > 0 else ""
+            if len("\n".join([*visible_lines, line])) + len(suffix) > 1024:
+                break
+            visible_lines.append(line)
+        omitted = len(product_lines) - len(visible_lines)
+        product_text = "\n".join(visible_lines)
+        if omitted:
+            suffix = f"\n… and {omitted} more product(s). Use Manage VIP products to view all."
+            product_text = product_text[: 1024 - len(suffix)] + suffix
+    embed.add_field(name="VIP products", value=product_text, inline=False)
     count = pending_ticket_count(guild, config)
     embed.add_field(name="Pending requests", value=str(count), inline=True)
     embed.set_footer(text="Only server managers can use this private panel")
