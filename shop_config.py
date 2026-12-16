@@ -80,23 +80,48 @@ class ShopConfigStore:
 
         saved_products = payload.get("vip_roles")
         if isinstance(saved_products, dict):
+            # A saved catalogue is authoritative: deleted products must stay deleted,
+            # and products added through Discord must survive a restart.
+            defaults = dict(default_vip_roles)
+            catalogue: dict[str, tuple[float, int]] = {}
             used_role_ids: set[int] = set()
-            for name, current in config.vip_roles.items():
-                record = saved_products.get(name)
-                if not isinstance(record, dict):
-                    used_role_ids.add(current[1])
+
+            for name, record in saved_products.items():
+                if not isinstance(name, str) or not name.strip() or len(name) > 100:
+                    logger.warning("Skipping a shop product with an invalid name")
                     continue
+                if not isinstance(record, dict):
+                    logger.warning("Skipping shop product %r with invalid data", name)
+                    continue
+
+                fallback = defaults.get(name)
+                default_price = fallback[0] if fallback else 0.0
+                default_role_id = fallback[1] if fallback else None
+
                 try:
-                    price = float(record.get("price", current[0]))
+                    price = float(record.get("price", default_price))
                 except (TypeError, ValueError):
-                    price = current[0]
-                role_id = _valid_id(record.get("role_id", current[1]))
+                    price = default_price
                 if not math.isfinite(price) or not 0 < price <= 1_000_000:
-                    price = current[0]
+                    price = default_price
+                if price <= 0:
+                    logger.warning("Skipping shop product %r with an invalid price", name)
+                    continue
+
+                role_id = _valid_id(record.get("role_id", default_role_id))
                 if role_id is None or role_id in used_role_ids:
-                    role_id = current[1]
+                    role_id = default_role_id
+                if role_id is None or role_id in used_role_ids:
+                    logger.warning("Skipping shop product %r with an invalid or duplicate role", name)
+                    continue
+
+                catalogue[name] = (price, role_id)
                 used_role_ids.add(role_id)
-                config.vip_roles[name] = (price, role_id)
+
+            if len(catalogue) > 25:
+                logger.warning("Shop catalogue exceeds Discord's 25-option limit; extra products were skipped")
+                catalogue = dict(list(catalogue.items())[:25])
+            config.vip_roles = catalogue
         return config
 
     def save(self, config: ShopConfig) -> None:
