@@ -1,7 +1,6 @@
 import json
 import tempfile
 import unittest
-from pathlib import Path
 
 from config import Settings
 from shop_config import ShopConfig, ShopConfigStore
