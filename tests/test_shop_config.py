@@ -60,10 +60,10 @@ class ShopConfigStoreTests(unittest.TestCase):
             }),
             encoding="utf-8",
         )
-        loaded = self.store.load(self.settings, self.products)
-        self.assertIsNone(loaded.role_durations_days["VIP Member"])
+        with self.assertRaisesRegex(RuntimeError, "Invalid duration"):
+            self.store.load(self.settings, self.products)
 
-    def test_invalid_duration_defaults_to_permanent(self):
+    def test_invalid_duration_fails_closed(self):
         self.store.path.parent.mkdir(parents=True, exist_ok=True)
         self.store.path.write_text(
             json.dumps({
