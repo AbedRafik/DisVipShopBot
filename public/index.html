@@ -262,8 +262,8 @@
           <p class="eyebrow">Discord role shop</p>
           <h1 id="page-title">VIP role requests, reviewed by your seller team</h1>
           <p class="hero-copy">
-            Members choose a role and submit a private request. Trusted sellers review it
-            before the bot grants the role.
+            Members choose a role and submit a private request. Each product can be permanent
+            or have a duration in days. Trusted sellers review the request before the bot grants the role.
           </p>
           <div class="actions">
             <a class="button button-primary" href="#purchase-flow">View purchase flow</a>
@@ -330,7 +330,7 @@
             <h2 id="management-title">Manage the shop from Discord</h2>
             <p class="management-copy">
               No code edits or copied channel IDs. Managers can choose server roles and
-              channels, add or remove products, and grant or revoke a member's VIP role. A new Discord role is selected from the server role picker after it has been created in Server Settings.
+              channels, add or remove products, set an optional role duration in days, and grant or revoke a member's VIP role. Leave duration empty for permanent access. A new Discord role is selected after it has been created in Server Settings.
             </p>
           </div>
           <div>
@@ -345,7 +345,8 @@
             <p class="payment-note">
               <strong>Payment handling</strong><br>
               DisVipShopBot records purchase requests and grants roles after seller approval.
-              It does not collect credits, process payments, or independently verify payment.
+              Temporary roles are removed after their configured duration. It does not collect credits,
+              process payments, or independently verify payment.
             </p>
           </div>
         </div>
