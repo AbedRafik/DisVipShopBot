@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from datetime import datetime, timedelta, timezone
-from typing import Awaitable, Callable, Mapping
+from typing import Awaitable, Callable
 
 import discord
 from discord.ui import Button, View
@@ -28,7 +28,7 @@ class AdminApprovalView(View):
         vip_roles: dict[str, tuple[float, int]],
         send_log: LogSender,
         seller_role_id: int,
-        role_durations_days: Mapping[str, int | None],
+        duration_days: int | None,
         expiration_store: RoleExpirationStore,
     ) -> None:
         super().__init__(timeout=None)
@@ -38,7 +38,7 @@ class AdminApprovalView(View):
         self.vip_roles = vip_roles
         self.send_log = send_log
         self.seller_role_id = int(seller_role_id)
-        self.role_durations_days = role_durations_days
+        self.duration_days = duration_days
         self.expiration_store = expiration_store
         self._action_lock = asyncio.Lock()
         self._processed = False
@@ -121,6 +121,7 @@ class AdminApprovalView(View):
                     role_name=current["role_name"],
                     message_id=current["message_id"],
                     status=status,
+                    duration_days=current.get("duration_days"),
                 )
                 try:
                     await channel.edit(topic=channel_topic, reason=reason)
@@ -218,7 +219,7 @@ class AdminApprovalView(View):
                 )
                 return
 
-            duration_days = self.role_durations_days.get(self.role_name)
+            duration_days = self.duration_days
             try:
                 if duration_days is None:
                     self.expiration_store.clear_expiration(guild.id, member.id, role.id)
