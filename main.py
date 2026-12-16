@@ -597,6 +597,12 @@ async def auto_cleanup_channels() -> None:
 async def expire_vip_roles() -> None:
     now = datetime.now(timezone.utc)
     for expiration in EXPIRATION_STORE.due(now):
+        if expiration.guild_id != SETTINGS.guild_id:
+            logger.error(
+                "Ignoring VIP expiry record for unconfigured guild %s",
+                expiration.guild_id,
+            )
+            continue
         guild = bot.get_guild(expiration.guild_id)
         if guild is None:
             continue
