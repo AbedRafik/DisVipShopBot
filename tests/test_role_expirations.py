@@ -60,7 +60,7 @@ class RoleExpirationStoreTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.store.due(datetime(2026, 12, 16, 10, 0))
 
-    def test_malformed_records_are_skipped(self):
+    def test_malformed_records_fail_closed(self):
         self.store.path.parent.mkdir(parents=True, exist_ok=True)
         self.store.path.write_text(
             '{"version": 1, "expirations": ['
@@ -70,8 +70,8 @@ class RoleExpirationStoreTests(unittest.TestCase):
             ']}',
             encoding="utf-8",
         )
-        reloaded = RoleExpirationStore(self.temp_dir.name)
-        self.assertEqual(len(reloaded), 0)
+        with self.assertRaisesRegex(RuntimeError, "malformed record"):
+            RoleExpirationStore(self.temp_dir.name)
 
 
 if __name__ == "__main__":
