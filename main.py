@@ -300,6 +300,7 @@ class VIPSelect(Select):
             ),
             color=discord.Color.gold(),
         )
+        embed.add_field(name="Role duration", value=duration_label, inline=False)
         await interaction.response.send_message(
             embed=embed,
             view=ConfirmPurchaseView(role_name, interaction.user.id),
@@ -426,7 +427,6 @@ class ConfirmPurchaseView(View):
             ),
         }
         duration_days = SHOP_CONFIG.role_durations_days.get(self.role_name)
-        duration_days = SHOP_CONFIG.role_durations_days.get(self.role_name)
         metadata_topic = serialize_ticket_metadata(
             user_id=member.id,
             role_name=self.role_name,
@@ -471,6 +471,7 @@ class ConfirmPurchaseView(View):
                 color=discord.Color.gold(),
                 timestamp=datetime.now(timezone.utc),
             )
+            embed.add_field(name="Role duration", value=duration_label, inline=True)
             embed.set_author(name=member.display_name, icon_url=member.display_avatar.url)
             embed.set_thumbnail(url=member.display_avatar.url)
             embed.set_footer(text="Private purchase ticket · Expires after 24 hours")
