@@ -1,0 +1,42 @@
+import importlib
+import importlib.util
+import os
+import unittest
+from unittest.mock import patch
+
+
+@unittest.skipUnless(importlib.util.find_spec("discord"), "discord.py is installed in CI")
+class DiscordViewSmokeTests(unittest.TestCase):
+    def test_application_imports_and_persistent_views_are_valid(self):
+        fake_env = {
+            "DISCORD_TOKEN": "test-token-not-real",
+            "GUILD_ID": "123456789012345678",
+            "PAID_VIP_CATEGORY_ID": "223456789012345678",
+            "SELLER_ROLE_ID": "323456789012345678",
+        }
+        with patch.dict(os.environ, fake_env, clear=False):
+            main = importlib.import_module("main")
+            from admin_approval_view import AdminApprovalView
+
+            shop_view = main.VIPSelectView()
+            self.assertTrue(shop_view.is_persistent())
+            self.assertEqual(len(shop_view.children), 1)
+
+            ticket_view = AdminApprovalView(
+                role_name=next(iter(main.VIP_ROLES)),
+                user_id=123456789012345678,
+                channel_id=423456789012345678,
+                vip_roles=main.VIP_ROLES,
+                send_log=main.send_log,
+                seller_role_id=323456789012345678,
+            )
+            self.assertTrue(ticket_view.is_persistent())
+            custom_ids = [item.custom_id for item in ticket_view.children]
+            self.assertEqual(
+                custom_ids,
+                ["disvip:ticket:approve", "disvip:ticket:reject"],
+            )
+
+
+if __name__ == "__main__":
+    unittest.main()
