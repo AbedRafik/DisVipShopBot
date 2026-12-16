@@ -19,6 +19,7 @@ from admin_approval_view import AdminApprovalView
 from admin_panel import register_admin_command
 from config import Settings, load_settings
 from shop_config import ShopConfigStore
+from role_expirations import RoleExpiration, RoleExpirationStore
 from ticket_metadata import parse_ticket_metadata, serialize_ticket_metadata
 
 logging.basicConfig(
@@ -40,6 +41,7 @@ DEFAULT_VIP_ROLES: dict[str, tuple[float, int]] = {
 CONFIG_STORE = ShopConfigStore(SETTINGS.data_dir)
 SHOP_CONFIG = CONFIG_STORE.load(SETTINGS, DEFAULT_VIP_ROLES)
 VIP_ROLES = SHOP_CONFIG.vip_roles
+EXPIRATION_STORE = RoleExpirationStore(SETTINGS.data_dir)
 
 for role_name, (price, role_id) in VIP_ROLES.items():
     if price <= 0 or role_id <= 0:
@@ -157,6 +159,8 @@ class VIPBot(discord.Client):
                 VIP_ROLES,
                 send_log,
                 int(SHOP_CONFIG.seller_role_id),
+                SHOP_CONFIG.role_durations_days,
+                EXPIRATION_STORE,
             )
             self.add_view(view, message_id=message_id)
 
@@ -169,7 +173,7 @@ class VIPBot(discord.Client):
 
 
 bot = VIPBot()
-register_admin_command(bot.tree, SETTINGS, SHOP_CONFIG, CONFIG_STORE)
+register_admin_command(bot.tree, SETTINGS, SHOP_CONFIG, CONFIG_STORE, EXPIRATION_STORE)
 
 
 async def send_log(guild: discord.Guild, message: str) -> None:
@@ -271,6 +275,12 @@ class VIPSelect(Select):
             return
 
         price = role_data[0]
+        duration_days = SHOP_CONFIG.role_durations_days.get(role_name)
+        duration_label = (
+            "Permanent"
+            if duration_days is None
+            else f"{duration_days} day(s) after approval"
+        )
         embed = discord.Embed(
             title="Confirm Your VIP Purchase",
             description=(
@@ -430,6 +440,12 @@ class ConfirmPurchaseView(View):
                 int(SHOP_CONFIG.seller_role_id),
             )
             price = role_data[0]
+            duration_days = SHOP_CONFIG.role_durations_days.get(self.role_name)
+            duration_label = (
+                "Permanent"
+                if duration_days is None
+                else f"{duration_days} day(s) after approval"
+            )
             embed = discord.Embed(
                 title="New VIP Purchase Request",
                 description=(
@@ -494,8 +510,15 @@ class ConfirmPurchaseView(View):
 @app_commands.guild_only()
 @app_commands.checks.cooldown(1, 5.0, key=lambda interaction: interaction.user.id)
 async def vip_shop(interaction: discord.Interaction) -> None:
+    if not VIP_ROLES:
+        await interaction.response.send_message(
+            "The VIP shop is currently unavailable. Please contact a server manager.",
+            ephemeral=True,
+        )
+        return
     description_lines = [
-        f"**{role_name.split('「')[-1].removesuffix('」')}** — `{price:g}M` credits"
+        f"**{role_name.split('「')[-1].removesuffix('」')}** — `{price:g}M` credits — "
+        f"{'Permanent' if SHOP_CONFIG.role_durations_days.get(role_name) is None else str(SHOP_CONFIG.role_durations_days[role_name]) + ' days'}"
         for role_name, (price, _) in VIP_ROLES.items()
     ]
     embed = discord.Embed(
@@ -554,6 +577,82 @@ async def auto_cleanup_channels() -> None:
         await delete_ticket_after(channel, 5, "VIP purchase ticket expired after 24 hours")
 
 
+@tasks.loop(minutes=1)
+async def expire_vip_roles() -> None:
+    now = datetime.now(timezone.utc)
+    for expiration in EXPIRATION_STORE.due(now):
+        guild = bot.get_guild(expiration.guild_id)
+        if guild is None:
+            continue
+
+        member = guild.get_member(expiration.member_id)
+        if member is None:
+            try:
+                member = await guild.fetch_member(expiration.member_id)
+            except discord.NotFound:
+                try:
+                    EXPIRATION_STORE.clear_expiration(
+                        expiration.guild_id, expiration.member_id, expiration.role_id
+                    )
+                except OSError:
+                    logger.exception("Could not clear expiry for departed member %s", expiration.member_id)
+                continue
+            except discord.HTTPException:
+                logger.warning("Could not fetch member %s to expire a VIP role", expiration.member_id)
+                continue
+
+        role = guild.get_role(expiration.role_id)
+        if role is None or role not in member.roles:
+            try:
+                EXPIRATION_STORE.clear_expiration(
+                    expiration.guild_id, expiration.member_id, expiration.role_id
+                )
+            except OSError:
+                logger.exception("Could not clear stale VIP expiry for member %s", expiration.member_id)
+            continue
+
+        if not role.is_assignable():
+            logger.error(
+                "Cannot expire VIP role %s from member %s because role hierarchy or Manage Roles is invalid",
+                role.id,
+                member.id,
+            )
+            continue
+
+        try:
+            await member.remove_roles(
+                role,
+                reason="VIP role duration expired",
+            )
+        except discord.Forbidden:
+            logger.exception(
+                "Discord denied expiration of role %s from member %s",
+                role.id,
+                member.id,
+            )
+            continue
+        except discord.HTTPException:
+            logger.exception(
+                "Could not expire VIP role %s from member %s",
+                role.id,
+                member.id,
+            )
+            continue
+
+        try:
+            EXPIRATION_STORE.clear_expiration(
+                expiration.guild_id, expiration.member_id, expiration.role_id
+            )
+        except OSError:
+            # The next pass sees that the role is already absent and safely clears the record.
+            logger.exception("Role expired, but its expiry record could not be removed")
+
+        await send_log(
+            guild,
+            f"VIP role {role.name} expired and was removed from {member} ({member.id}).",
+        )
+
+
 @auto_cleanup_channels.before_loop
 async def before_auto_cleanup() -> None:
     await bot.wait_until_ready()
@@ -568,6 +667,8 @@ async def on_ready() -> None:
     status_ready.set()
     if not auto_cleanup_channels.is_running():
         auto_cleanup_channels.start()
+    if not expire_vip_roles.is_running():
+        expire_vip_roles.start()
     logger.info("Connected as %s (ID: %s)", bot.user, bot.user.id if bot.user else "unknown")
 
 
