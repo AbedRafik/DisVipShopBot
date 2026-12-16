@@ -69,9 +69,9 @@ class AdminApprovalView(View):
             return False
 
         seller_role = guild.get_role(self.seller_role_id)
-        if seller_role is None:
+        if seller_role is None or seller_role.is_default() or seller_role.managed:
             await interaction.response.send_message(
-                "The configured Seller role no longer exists. Please contact an administrator.",
+                "The configured Seller role is missing or invalid. Please contact an administrator.",
                 ephemeral=True,
             )
             return False
