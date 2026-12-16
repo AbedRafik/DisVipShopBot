@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from datetime import datetime, timezone
-from typing import Awaitable, Callable
+from datetime import datetime, timedelta, timezone
+from typing import Awaitable, Callable, Mapping
 
 import discord
 from discord.ui import Button, View
 
+from role_expirations import RoleExpirationStore
 from ticket_metadata import parse_ticket_metadata, serialize_ticket_metadata
 
 logger = logging.getLogger(__name__)
@@ -27,6 +28,8 @@ class AdminApprovalView(View):
         vip_roles: dict[str, tuple[float, int]],
         send_log: LogSender,
         seller_role_id: int,
+        role_durations_days: Mapping[str, int | None],
+        expiration_store: RoleExpirationStore,
     ) -> None:
         super().__init__(timeout=None)
         self.role_name = role_name
@@ -35,6 +38,8 @@ class AdminApprovalView(View):
         self.vip_roles = vip_roles
         self.send_log = send_log
         self.seller_role_id = int(seller_role_id)
+        self.role_durations_days = role_durations_days
+        self.expiration_store = expiration_store
         self._action_lock = asyncio.Lock()
         self._processed = False
 
@@ -192,7 +197,8 @@ class AdminApprovalView(View):
                         ephemeral=True,
                     )
                     return
-                if role not in member.roles:
+                was_already_assigned = role in member.roles
+                if not was_already_assigned:
                     await member.add_roles(
                         role, reason=f"VIP shop purchase approved by {interaction.user}"
                     )
@@ -212,11 +218,44 @@ class AdminApprovalView(View):
                 )
                 return
 
+            duration_days = self.role_durations_days.get(self.role_name)
+            try:
+                if duration_days is None:
+                    self.expiration_store.clear_expiration(guild.id, member.id, role.id)
+                else:
+                    expires_at = datetime.now(timezone.utc) + timedelta(days=duration_days)
+                    self.expiration_store.set_expiration(
+                        guild.id, member.id, role.id, expires_at
+                    )
+            except (OSError, ValueError):
+                logger.exception(
+                    "Could not persist VIP role expiry for member %s", member.id
+                )
+                if not was_already_assigned:
+                    try:
+                        await member.remove_roles(
+                            role, reason="Rollback: role expiry could not be saved"
+                        )
+                    except discord.HTTPException:
+                        logger.critical(
+                            "Could not roll back VIP role %s from member %s after expiry save failed",
+                            role.id,
+                            member.id,
+                        )
+                await interaction.followup.send(
+                    "The role could not be safely scheduled. The sale remains pending. "
+                    "Check the bot's persistent data folder and retry.",
+                    ephemeral=True,
+                )
+                return
+
+            duration_label = "Permanent" if duration_days is None else f"{duration_days} day(s)"
             embed = discord.Embed(
                 title="Purchase approved",
                 description=(
-                    f"**Member:** <@{member.id}>\n"
-                    f"**Role:** {discord.utils.escape_markdown(self.role_name.split('「')[-1].removesuffix('」'))}\n\n"
+                    f"**Member:** <@{member.id}>\\n"
+                    f"**Role:** {discord.utils.escape_markdown(self.role_name.split('「')[-1].removesuffix('」'))}\\n"
+                    f"**Duration:** {duration_label}\\n\\n"
                     "Your purchase has been completed successfully."
                 ),
                 color=discord.Color.green(),
@@ -255,7 +294,7 @@ class AdminApprovalView(View):
             await self._send_log_safely(
                 guild,
                 f"VIP role {self.role_name.split('「')[-1].removesuffix('」')} approved for {member} ({member.id}) "
-                f"by {interaction.user}.",
+                f"by {interaction.user}; duration: {duration_label}.",
             )
             asyncio.create_task(self._delete_after(channel, 10, "Approved VIP purchase"))
             await interaction.followup.send("The purchase has been approved.", ephemeral=True)
