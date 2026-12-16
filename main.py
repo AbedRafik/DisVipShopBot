@@ -16,7 +16,9 @@ from flask import Flask, jsonify, send_from_directory
 from waitress import serve
 
 from admin_approval_view import AdminApprovalView
+from admin_panel import register_admin_command
 from config import Settings, load_settings
+from shop_config import ShopConfigStore
 from ticket_metadata import parse_ticket_metadata, serialize_ticket_metadata
 
 logging.basicConfig(
@@ -26,14 +28,18 @@ logging.basicConfig(
 logger = logging.getLogger("disvipshop")
 SETTINGS: Settings = load_settings()
 
-# Keep the original product names, prices, and Discord role IDs unchanged.
-VIP_ROLES: dict[str, tuple[float, int]] = {
+# Internal product keys remain stable so existing purchase tickets can be recovered.
+DEFAULT_VIP_ROLES: dict[str, tuple[float, int]] = {
     "💎「VIP Member」": (4, 1389481015751344221),
     "👑「Royal VIP」": (5.5, 1389512894856822854),
     "✨「Star VIP」": (7, 1389511929030250628),
     "🦅「Eagle VIP」": (10, 1389514183237697556),
     "🔱「Mythic VIP」": (16, 1389514017562824725),
 }
+
+CONFIG_STORE = ShopConfigStore(SETTINGS.data_dir)
+SHOP_CONFIG = CONFIG_STORE.load(SETTINGS, DEFAULT_VIP_ROLES)
+VIP_ROLES = SHOP_CONFIG.vip_roles
 
 for role_name, (price, role_id) in VIP_ROLES.items():
     if price <= 0 or role_id <= 0:
@@ -85,45 +91,44 @@ class VIPBot(discord.Client):
         self.add_view(VIPSelectView())
 
     async def validate_guild_configuration(self, guild: discord.Guild) -> None:
-        category = guild.get_channel(SETTINGS.paid_category_id)
-        if not isinstance(category, discord.CategoryChannel):
-            raise RuntimeError(
-                "PAID_VIP_CATEGORY_ID must point to an existing category in the configured server"
-            )
-        seller_role = guild.get_role(SETTINGS.seller_role_id)
-        if seller_role is None or seller_role.is_default():
-            raise RuntimeError("SELLER_ROLE_ID must point to an existing non-default server role")
-        vip_role_ids = {role_id for _, role_id in VIP_ROLES.values()}
-        if SETTINGS.seller_role_id in vip_role_ids:
-            raise RuntimeError("SELLER_ROLE_ID must not be one of the purchasable VIP roles")
+        if SHOP_CONFIG.paid_category_id is None:
+            logger.warning("Ticket category is not configured. A manager can set it with /vipadmin.")
+        else:
+            category = guild.get_channel(SHOP_CONFIG.paid_category_id)
+            if not isinstance(category, discord.CategoryChannel):
+                logger.error("Configured ticket category %s does not exist", SHOP_CONFIG.paid_category_id)
+
+        if SHOP_CONFIG.seller_role_id is None:
+            logger.warning("Seller role is not configured. A manager can set it with /vipadmin.")
+        else:
+            seller_role = guild.get_role(SHOP_CONFIG.seller_role_id)
+            if seller_role is None or seller_role.is_default():
+                logger.error("Configured Seller role %s does not exist or is invalid", SHOP_CONFIG.seller_role_id)
+            elif SHOP_CONFIG.seller_role_id in {role_id for _, role_id in VIP_ROLES.values()}:
+                logger.error("The Seller role must not be one of the purchasable VIP roles")
 
         bot_member = guild.me
         if bot_member is None:
-            raise RuntimeError("The bot's server member could not be loaded")
-        required_permissions = ("manage_channels", "manage_roles")
+            logger.error("The bot's server member could not be loaded")
+            return
         missing = [
-            name
-            for name in required_permissions
+            name for name in ("manage_channels", "manage_roles")
             if not getattr(bot_member.guild_permissions, name)
         ]
         if missing:
-            missing_text = ", ".join(missing)
-            raise RuntimeError(
-                "The bot is missing required server permissions: " + missing_text
-            )
+            logger.error("The bot is missing required server permissions: %s", ", ".join(missing))
 
         for role_name, (_, role_id) in VIP_ROLES.items():
             role = guild.get_role(role_id)
             if role is None:
                 logger.error("Configured VIP role %s (%s) does not exist", role_name, role_id)
             elif not role.is_assignable():
-                logger.error(
-                    "VIP role %s cannot be assigned. Move the bot's highest role above it.",
-                    role_name,
-                )
+                logger.error("VIP role %s cannot be assigned. Move the bot's highest role above it.", role_name)
 
     async def restore_pending_ticket_views(self, guild: discord.Guild) -> None:
-        category = guild.get_channel(SETTINGS.paid_category_id)
+        if SHOP_CONFIG.paid_category_id is None or SHOP_CONFIG.seller_role_id is None:
+            return
+        category = guild.get_channel(SHOP_CONFIG.paid_category_id)
         if not isinstance(category, discord.CategoryChannel):
             return
 
@@ -151,7 +156,7 @@ class VIPBot(discord.Client):
                 channel.id,
                 VIP_ROLES,
                 send_log,
-                SETTINGS.seller_role_id,
+                SHOP_CONFIG.seller_role_id,
             )
             self.add_view(view, message_id=message_id)
 
@@ -164,12 +169,13 @@ class VIPBot(discord.Client):
 
 
 bot = VIPBot()
+register_admin_command(bot.tree, SETTINGS, SHOP_CONFIG, CONFIG_STORE)
 
 
 async def send_log(guild: discord.Guild, message: str) -> None:
     channel: discord.abc.Messageable | None = None
-    if SETTINGS.log_channel_id is not None:
-        candidate = guild.get_channel(SETTINGS.log_channel_id)
+    if SHOP_CONFIG.log_channel_id is not None:
+        candidate = guild.get_channel(SHOP_CONFIG.log_channel_id)
         if isinstance(candidate, discord.TextChannel):
             channel = candidate
     else:
@@ -291,9 +297,8 @@ class ConfirmPurchaseView(View):
         self.user_id = user_id
 
     @discord.ui.button(
-        label="✅ Confirm Purchase",
+        label="Confirm Purchase",
         style=discord.ButtonStyle.primary,
-        emoji="💳",
         custom_id="disvip:shop:confirm-purchase",
     )
     async def confirm(self, interaction: discord.Interaction, button: Button) -> None:
@@ -320,8 +325,14 @@ class ConfirmPurchaseView(View):
     async def _create_ticket(
         self, interaction: discord.Interaction, guild: discord.Guild, member: discord.Member
     ) -> None:
-        category = guild.get_channel(SETTINGS.paid_category_id)
-        seller_role = guild.get_role(SETTINGS.seller_role_id)
+        category = (
+            guild.get_channel(SHOP_CONFIG.paid_category_id)
+            if SHOP_CONFIG.paid_category_id is not None else None
+        )
+        seller_role = (
+            guild.get_role(SHOP_CONFIG.seller_role_id)
+            if SHOP_CONFIG.seller_role_id is not None else None
+        )
         role_data = VIP_ROLES.get(self.role_name)
         vip_role = guild.get_role(role_data[1]) if role_data else None
 
@@ -331,8 +342,8 @@ class ConfirmPurchaseView(View):
             or vip_role is None
         ):
             await interaction.followup.send(
-                "The shop is not configured correctly. No ticket was created; "
-                "please contact an administrator.",
+                "The shop is not fully configured. Ask a server manager to run /vipadmin "
+                "and choose a ticket category and Seller role. No ticket was created.",
                 ephemeral=True,
             )
             return
@@ -404,11 +415,11 @@ class ConfirmPurchaseView(View):
                 channel.id,
                 VIP_ROLES,
                 send_log,
-                SETTINGS.seller_role_id,
+                int(SHOP_CONFIG.seller_role_id),
             )
             price = role_data[0]
             embed = discord.Embed(
-                title="🛒 New VIP Purchase Request",
+                title="New VIP Purchase Request",
                 description=(
                     f"👤 **Member:** {member.mention}\n"
                     f"💎 **Requested role:** {self.role_name}\n"
@@ -420,7 +431,7 @@ class ConfirmPurchaseView(View):
             )
             embed.set_author(name=member.display_name, icon_url=member.display_avatar.url)
             embed.set_thumbnail(url=member.display_avatar.url)
-            embed.set_footer(text="Private purchase ticket • Automatically expires after 24 hours")
+            embed.set_footer(text="Private purchase ticket · Expires after 24 hours")
             request_message = await channel.send(embed=embed, view=view)
             await channel.edit(
                 topic=serialize_ticket_metadata(
@@ -471,16 +482,16 @@ class ConfirmPurchaseView(View):
 @app_commands.checks.cooldown(1, 5.0, key=lambda interaction: interaction.user.id)
 async def vip_shop(interaction: discord.Interaction) -> None:
     description_lines = [
-        f"{role_name.split('「')[0]} **{role_name}** — `{price:g}M` credits"
+        f"**{role_name.split('「')[-1].removesuffix('」')}** — `{price:g}M` credits"
         for role_name, (price, _) in VIP_ROLES.items()
     ]
     embed = discord.Embed(
-        title="🏆 VIP Role Shop",
+        title="VIP Role Shop",
         description=(
             "\n".join(description_lines)
             + "\n\nSelect a role below to review its price and confirm your purchase."
         ),
-        color=discord.Color.blurple(),
+        color=discord.Color.gold(),
     )
     await interaction.response.send_message(embed=embed, view=VIPSelectView())
 
