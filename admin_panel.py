@@ -183,6 +183,7 @@ class TicketCategorySelect(ChannelSelect):
             channel_types=[discord.ChannelType.category],
             placeholder="Choose the ticket category",
             min_values=1,
+            row=0,
             max_values=1,
         )
 
@@ -215,6 +216,7 @@ class SellerRoleSelect(RoleSelect):
         super().__init__(
             placeholder="Choose the trusted Seller role",
             min_values=1,
+            row=1,
             max_values=1,
         )
 
@@ -254,6 +256,7 @@ class AuditChannelSelect(ChannelSelect):
             channel_types=[discord.ChannelType.text],
             placeholder="Choose the audit-log channel",
             min_values=1,
+            row=2,
             max_values=1,
         )
 
