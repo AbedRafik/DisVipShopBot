@@ -11,7 +11,7 @@ from flask import Flask, send_from_directory
 import threading
 
 # =======================
-# إعداد Flask لصفحة keep‑alive
+# Flask keep-alive page setup
 # =======================
 app = Flask(__name__, static_folder='public')
 
@@ -25,7 +25,7 @@ def run_flask():
 threading.Thread(target=run_flask, daemon=True).start()
 
 # =======================
-# تحميل المتغيرات البيئية
+# Load environment variables
 # =======================
 load_dotenv()
 TOKEN = os.getenv("DISCORD_TOKEN")
@@ -33,7 +33,7 @@ PAID_CATEGORY_ID = int(os.getenv("PAID_VIP_CATEGORY_ID"))
 GUILD_ID = int(os.getenv("GUILD_ID"))
 
 # =======================
-# إعداد صلاحيات الديسكورد
+# Configure Discord permissions
 # =======================
 intents = discord.Intents.default()
 intents.guilds = True
@@ -54,7 +54,7 @@ class VIPBot(discord.Client):
 bot = VIPBot()
 
 # =======================
-# بيانات الرتب
+# VIP role data
 # =======================
 VIP_ROLES = {
     "💎「VIP Member」": (4, 1389481015751344221),
@@ -70,7 +70,7 @@ async def send_log(guild: discord.Guild, message: str):
         await log_channel.send(message)
 
 # =======================
-# عناصر الواجهة التفاعلية
+# Interactive UI components
 # =======================
 class VIPSelectView(View):
     def __init__(self):
@@ -83,23 +83,23 @@ class VIPSelect(Select):
     def __init__(self, parent_view: 'VIPSelectView'):
         self.parent_view = parent_view
         options = [
-            discord.SelectOption(label=role, description=f"السعر: {VIP_ROLES[role][0]}M", value=role)
+            discord.SelectOption(label=role, description=f"Price: {VIP_ROLES[role][0]}M", value=role)
             for role in VIP_ROLES
         ]
-        super().__init__(placeholder="اختر رتبة للشراء...", options=options)
+        super().__init__(placeholder="Select a role to purchase...", options=options)
 
     async def callback(self, interaction: discord.Interaction):
         self.parent_view.selected_role = self.values[0]
-        await interaction.response.send_message(f"✅ تم اختيار الرتبة: **{self.values[0]}**", ephemeral=True)
+        await interaction.response.send_message(f"✅ Selected role: **{self.values[0]}**", ephemeral=True)
 
 class PurchaseButton(Button):
     def __init__(self, parent_view: 'VIPSelectView'):
-        super().__init__(label="🛒 متابعة الشراء", style=discord.ButtonStyle.green)
+        super().__init__(label="🛒 Continue to Checkout", style=discord.ButtonStyle.green)
         self.parent_view = parent_view
 
     async def callback(self, interaction: discord.Interaction):
         if not self.parent_view.selected_role:
-            await interaction.response.send_message("❌ الرجاء اختيار رتبة أولاً.", ephemeral=True)
+            await interaction.response.send_message("❌ Please select a role first.", ephemeral=True)
             return
         view = ConfirmPurchaseView(self.parent_view.selected_role)
         await interaction.response.send_message(view=view, ephemeral=True)
@@ -108,7 +108,7 @@ class ConfirmPurchaseView(View):
     def __init__(self, role_name: str):
         super().__init__(timeout=None)
         self.role_name = role_name
-        confirm_btn = Button(label="✅ تأكيد الشراء", style=discord.ButtonStyle.primary, emoji="💳")
+        confirm_btn = Button(label="✅ Confirm Purchase", style=discord.ButtonStyle.primary, emoji="💳")
         confirm_btn.callback = self.handle_confirmation
         self.add_item(confirm_btn)
 
@@ -116,60 +116,60 @@ class ConfirmPurchaseView(View):
         guild = interaction.guild
         member = interaction.user
 
-        # إنشاء قناة الطلب تحت التصنيف المدفوع
+        # Create the request channel under the paid category
         category = guild.get_channel(PAID_CATEGORY_ID)
         overwrites = {
             guild.default_role: discord.PermissionOverwrite(view_channel=False),
             member: discord.PermissionOverwrite(view_channel=True, send_messages=False, read_message_history=True),
         }
-        channel = await guild.create_text_channel(name=f"طلب-{member.name}", category=category, overwrites=overwrites)
+        channel = await guild.create_text_channel(name=f"purchase-{member.name}", category=category, overwrites=overwrites)
         bot.channel_creation_times[channel.id] = datetime.now(timezone.utc)
 
-        # إنشاء View للموافقة/الرفض
+        # Create the approval/rejection view
         view = AdminApprovalView(self.role_name, member.id, channel.id, VIP_ROLES, send_log)
 
-        # ===== Embed مُحسَّن وحديث =====
+        # ===== Improved, modern embed =====
         price = VIP_ROLES[self.role_name][0]
         embed = discord.Embed(
-            title="🛒 طلب شراء رتبة جديدة",
+            title="🛒 New Role Purchase Request",
             description=(
-                f"👤 **العضو:** {member.mention}\n"
-                f"💎 **الرتبة المطلوبة:** {self.role_name}\n"
-                f"💰 **السعر:** `{price}M` كريدت\n\n"
-                "يرجى من الإدارة استخدام الأزرار أدناه للموافقة أو الرفض."
+                f"👤 **Member:** {member.mention}\n"
+                f"💎 **Requested role:** {self.role_name}\n"
+                f"💰 **Price:** `{price}M` credits\n\n"
+                "Please use the buttons below to approve or reject this request."
             ),
             color=discord.Color.gold(),
             timestamp=datetime.now(timezone.utc)
         )
         embed.set_author(name=member.display_name, icon_url=member.display_avatar.url)
         embed.set_thumbnail(url=member.display_avatar.url)
-        embed.set_footer(text="رقم الطلب • سيتم حذف القناة تلقائيًا بعد المعالجة")
+        embed.set_footer(text="Request ID • The channel will be deleted automatically after processing")
 
         await channel.send(embed=embed, view=view)
 
         await interaction.response.send_message(
-            f"📨 تم إنشاء قناة خاصة لمتابعة طلبك: {channel.mention}",
+            f"📨 A private channel has been created to process your request: {channel.mention}",
             ephemeral=True
         )
 
 # =======================
-# أمر عرض المتجر
+# VIP shop command
 # =======================
-@bot.tree.command(name="vipshop", description="عرض متجر الرتب المدفوعة")
+@bot.tree.command(name="vipshop", description="Display the paid VIP role shop")
 async def vip_shop(interaction: discord.Interaction):
     desc_lines = []
     for name, (price, _) in VIP_ROLES.items():
         emoji = name.split("「")[0]
-        desc_lines.append(f"{emoji} **{name}**: `{price}M` كريدت")
+        desc_lines.append(f"{emoji} **{name}**: `{price}M` credits")
     embed = discord.Embed(
-        title="🏆 قائمة الرتب المدفوعة",
-        description="\n".join(desc_lines) + "\n\nاختر رتبتك من القائمة ثم اضغط على ‘متابعة الشراء’.",
+        title="🏆 Paid Role Catalog",
+        description="\n".join(desc_lines) + "\n\nChoose a role from the menu, then click 'Continue to Checkout'.",
         color=discord.Color.blurple()
     )
     await interaction.response.send_message(embed=embed, view=VIPSelectView())
 
 # =======================
-# تنظيف القنوات منتهية الصلاحية
+# Clean up expired channels
 # =======================
 @tasks.loop(minutes=10)
 async def auto_cleanup_channels():
@@ -179,27 +179,27 @@ async def auto_cleanup_channels():
         ch = bot.get_channel(cid)
         if ch:
             try:
-                await ch.send("⏳ انتهت مهلة الطلب، سيتم حذف هذه القناة.")
+                await ch.send("⏳ The request has expired. This channel will be deleted.")
                 await asyncio.sleep(5)
-                await ch.delete(reason="مهلة 24 ساعة")
+                await ch.delete(reason="24-hour request timeout")
             except Exception:
                 pass
         bot.channel_creation_times.pop(cid, None)
 
 # =======================
-# جاهزية البوت
+# Bot readiness
 # =======================
 @bot.event
 async def on_ready():
-    print(f"✅ البوت متصل كـ {bot.user}")
+    print(f"✅ Bot connected as {bot.user}")
     auto_cleanup_channels.start()
 
 # =======================
-# تشغيل البوت
+# Start the bot
 # =======================
 if TOKEN:
     bot.run(TOKEN)
 else:
-    raise RuntimeError("DISCORD_TOKEN غير موجود في المتغيرات البيئية")
+    raise RuntimeError("DISCORD_TOKEN is missing from the environment variables")
 
 
